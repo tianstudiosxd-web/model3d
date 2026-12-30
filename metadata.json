@@ -1,0 +1,6 @@
+{
+  "name": "Kuro 5D Character Remodel Studio",
+  "description": "Studio karakter 3D 5D blocky bergaya anime versi laki-laki berambut hitam dengan jari artikulasi, ekspresi wajah dinamis, dan ekspor aset game.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
