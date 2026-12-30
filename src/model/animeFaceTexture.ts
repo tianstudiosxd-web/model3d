@@ -91,22 +91,22 @@ export function createAnimeFaceAtlas(): AnimeFaceAtlas {
     frownClosed: { x: 720, y: 16, w: 288, h: 96 },
   };
 
-  // --- 1. Smooth face front skin base (warm creamy peach-ivory matching reference) ---
+  // --- 1. Face front skin base (natural warm skin tone matching maleTexture SKIN.base) ---
   {
     const r = regions.faceSkin;
     // Extrude slight bleed padding so filtering never pulls transparent pixels
-    ctx.fillStyle = '#f7ddd2';
+    ctx.fillStyle = '#e8be9e';
     ctx.fillRect(r.x - 6, r.y - 6, r.w + 12, r.h + 12);
 
-    // Subtle top forehead hair-shadow gradient (very soft warm dusty rose-peach)
+    // Subtle top forehead hair-shadow gradient (warm terracotta-peach)
     const topGrad = ctx.createLinearGradient(0, r.y, 0, r.y + r.h * 0.34);
-    topGrad.addColorStop(0, 'rgba(208, 152, 146, 0.38)');
-    topGrad.addColorStop(0.55, 'rgba(222, 174, 166, 0.14)');
-    topGrad.addColorStop(1, 'rgba(247, 221, 210, 0)');
+    topGrad.addColorStop(0, 'rgba(166, 110, 76, 0.36)');
+    topGrad.addColorStop(0.55, 'rgba(195, 140, 103, 0.14)');
+    topGrad.addColorStop(1, 'rgba(232, 190, 158, 0)');
     ctx.fillStyle = topGrad;
     ctx.fillRect(r.x, r.y, r.w, r.h * 0.36);
 
-    // Soft central glow (nose bridge / lower forehead / chin center)
+    // Soft central warmth (nose bridge / lower forehead / chin center)
     const glow = ctx.createRadialGradient(
       r.x + r.w * 0.5,
       r.y + r.h * 0.58,
@@ -115,15 +115,15 @@ export function createAnimeFaceAtlas(): AnimeFaceAtlas {
       r.y + r.h * 0.58,
       r.w * 0.44
     );
-    glow.addColorStop(0, 'rgba(255, 240, 232, 0.38)');
-    glow.addColorStop(1, 'rgba(247, 221, 210, 0)');
+    glow.addColorStop(0, 'rgba(248, 222, 198, 0.34)');
+    glow.addColorStop(1, 'rgba(232, 190, 158, 0)');
     ctx.fillStyle = glow;
     ctx.fillRect(r.x, r.y, r.w, r.h);
 
-    // Ultra-subtle lower jawline warm tone
+    // Crisp warm lower jawline tone
     const jawGrad = ctx.createLinearGradient(0, r.y + r.h * 0.84, 0, r.y + r.h);
-    jawGrad.addColorStop(0, 'rgba(232, 184, 176, 0)');
-    jawGrad.addColorStop(1, 'rgba(218, 166, 158, 0.24)');
+    jawGrad.addColorStop(0, 'rgba(195, 140, 103, 0)');
+    jawGrad.addColorStop(1, 'rgba(166, 110, 76, 0.28)');
     ctx.fillStyle = jawGrad;
     ctx.fillRect(r.x, r.y + r.h * 0.82, r.w, r.h * 0.18 + 6);
   }
@@ -672,11 +672,9 @@ export const SMOOTH_SKIN_BOUNDS = {
 };
 
 /**
- * Generates a silky-smooth, high-resolution 1024x1024 dedicated anime front-face
- * skin texture mapped 1:1 to head-local (x, y) coordinates. Pairs seamlessly with
- * #f7ddd2 side/neck/ear skin and layers ultra-soft airbrushed anime bone-structure
- * highlights & contours (brow ridge, orbital hollows, nose bridge/tip, zygomatic
- * cheekbones, sub-cheek hollows, philtrum, chin tip, and rising jaw shadow).
+ * Generates a completely clean, seamless 1024x1024 warm natural skin-tone texture
+ * (#e8be9e) matching maleTexture SKIN.base with zero painted contour lines, streaks,
+ * or hard shading marks on the face.
  */
 export function createSmoothAnimeSkinTexture(): THREE.CanvasTexture {
   const S = 1024;
@@ -686,120 +684,9 @@ export function createSmoothAnimeSkinTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   ctx.imageSmoothingEnabled = true;
 
-  const { xMin, xMax, yMin, yMax } = SMOOTH_SKIN_BOUNDS;
-  const spanX = xMax - xMin;
-  const spanY = yMax - yMin;
-  // Facing -Z: +X is viewer-left (canvas x=0), -X is viewer-right (canvas x=S)
-  const cx = (x: number) => ((xMax - x) / spanX) * S;
-  const cy = (y: number) => ((yMax - y) / spanY) * S;
-  const sx = S / spanX;
-  const sy = S / spanY;
-
-  const drawSoftEllipse = (
-    x: number,
-    y: number,
-    rxUnits: number,
-    ryUnits: number,
-    innerColor: string,
-    outerColor: string,
-    rotRad = 0
-  ) => {
-    const px = cx(x);
-    const py = cy(y);
-    const rx = rxUnits * sx;
-    const ry = ryUnits * sy;
-    ctx.save();
-    ctx.translate(px, py);
-    if (rotRad !== 0) ctx.rotate(rotRad);
-    ctx.scale(1, ry / rx);
-    const g = ctx.createRadialGradient(0, 0, rx * 0.04, 0, 0, rx);
-    g.addColorStop(0, innerColor);
-    g.addColorStop(0.55, innerColor.replace(/[\d.]+\)$/, (m) => `${(parseFloat(m) * 0.42).toFixed(3)})`));
-    g.addColorStop(1, outerColor);
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(0, 0, rx, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  };
-
-  // 1. Silky warm porcelain-peach base matching maleTexture SKIN.base (#f7ddd2)
-  ctx.fillStyle = '#f7ddd2';
+  // Pure seamless warm natural skin base matching maleTexture SKIN.base (#e8be9e)
+  ctx.fillStyle = '#e8be9e';
   ctx.fillRect(0, 0, S, S);
-
-  // 2. Soft luminous center-face warmth so skin glows smoothly instead of looking flat
-  drawSoftEllipse(0, 1.55, 1.72, 1.85, 'rgba(255, 240, 232, 0.34)', 'rgba(247, 221, 210, 0)');
-
-  // 3. Soft feathered hair-fringe forehead cast shadow (fades cleanly before brows)
-  const hairShade = ctx.createLinearGradient(0, cy(4.32), 0, cy(2.38));
-  hairShade.addColorStop(0.0, 'rgba(208, 154, 150, 0.42)');
-  hairShade.addColorStop(0.38, 'rgba(220, 172, 166, 0.24)');
-  hairShade.addColorStop(0.75, 'rgba(234, 194, 186, 0.09)');
-  hairShade.addColorStop(1.0, 'rgba(247, 221, 210, 0)');
-  ctx.fillStyle = hairShade;
-  ctx.fillRect(0, 0, S, cy(2.35));
-
-  // Subtle wavy soft fringe shadow lobes echoing bangs over brow
-  for (const fx of [-1.05, -0.35, 0.35, 1.05]) {
-    drawSoftEllipse(fx, 2.95, 0.48, 0.56, 'rgba(206, 150, 148, 0.16)', 'rgba(247, 221, 210, 0)');
-  }
-
-  // 4. Prominent anime bone-structure highlights & orbital hollow shadows
-  // Forehead center soft porcelain highlight
-  drawSoftEllipse(0, 2.92, 0.68, 0.42, 'rgba(255, 246, 240, 0.38)', 'rgba(255, 246, 240, 0)');
-
-  for (const sign of [1, -1]) {
-    // Supraorbital brow bone luminous ridge
-    drawSoftEllipse(sign * 0.72, 2.66, 0.52, 0.16, 'rgba(255, 248, 244, 0.60)', 'rgba(255, 248, 244, 0)', sign * 0.12);
-    // Soft deeper orbital hollow right beneath brow ridge so the brow bone pops cleanly
-    drawSoftEllipse(sign * 0.68, 2.22, 0.52, 0.24, 'rgba(196, 134, 132, 0.34)', 'rgba(247, 221, 210, 0)', sign * 0.09);
-    // Defined inner eye-socket / nose-side shadow sculpting nose bridge!
-    drawSoftEllipse(sign * 0.26, 1.64, 0.19, 0.46, 'rgba(192, 130, 128, 0.30)', 'rgba(247, 221, 210, 0)', sign * -0.06);
-    // Crisp luminous zygomatic cheekbone highlight sweeping up-and-out
-    drawSoftEllipse(sign * 1.04, 1.48, 0.44, 0.20, 'rgba(255, 248, 242, 0.56)', 'rgba(255, 248, 242, 0)', sign * 0.22);
-    // Delicate sub-zygomatic cheek hollow contour framing the chiseled anime jawline
-    drawSoftEllipse(sign * 1.40, 0.94, 0.46, 0.44, 'rgba(196, 134, 132, 0.32)', 'rgba(247, 221, 210, 0)', sign * -0.35);
-    // Soft outer temple & side bevel wrap ambient shading
-    drawSoftEllipse(sign * 1.88, 1.98, 0.42, 1.38, 'rgba(204, 148, 144, 0.26)', 'rgba(247, 221, 210, 0)');
-  }
-
-  // 5. Crisp delicate nose-bridge highlight ribbon & silky warm underside tint (zero hard shadow line)
-  drawSoftEllipse(0, 1.62, 0.085, 0.44, 'rgba(255, 250, 246, 0.62)', 'rgba(255, 250, 246, 0)');
-  drawSoftEllipse(0, 1.18, 0.11, 0.12, 'rgba(255, 250, 246, 0.68)', 'rgba(255, 250, 246, 0)');
-  // Soft feathery rosy-peach airbrush warmth tucked beneath the sculpted nose tip
-  drawSoftEllipse(0, 1.01, 0.22, 0.14, 'rgba(196, 136, 130, 0.22)', 'rgba(247, 221, 210, 0)');
-
-  // 6. Delicate philtrum, lower-lip crease hollow, and crisp lowered downward V-chin tip glow
-  drawSoftEllipse(0, 0.78, 0.16, 0.08, 'rgba(255, 248, 242, 0.46)', 'rgba(255, 248, 242, 0)');
-  drawSoftEllipse(0, 0.30, 0.24, 0.09, 'rgba(192, 128, 126, 0.34)', 'rgba(247, 221, 210, 0)');
-  drawSoftEllipse(0, -0.09, 0.22, 0.13, 'rgba(255, 248, 242, 0.54)', 'rgba(255, 248, 242, 0)');
-
-  // 7. Soft smooth diagonal mandibular jawline underside shadow hugging the exact bottom jaw rim
-  for (const sign of [1, -1]) {
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(cx(sign * 0.30), cy(-0.26));
-    ctx.quadraticCurveTo(cx(sign * 1.06), cy(-0.08), cx(sign * 1.92), cy(0.86));
-    ctx.strokeStyle = 'rgba(190, 128, 126, 0.14)';
-    ctx.lineWidth = 48;
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(186, 122, 120, 0.32)';
-    ctx.lineWidth = 26;
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // Soft edge feather to exact #f7ddd2 along the outer 18px rim so side-skull seam is invisible
-  const edgeFade = (x0: number, y0: number, x1: number, y1: number) => {
-    const g = ctx.createLinearGradient(x0, y0, x1, y1);
-    g.addColorStop(0, '#f7ddd2');
-    g.addColorStop(1, 'rgba(247, 221, 210, 0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, S, S);
-  };
-  edgeFade(0, 0, 28, 0);
-  edgeFade(S, 0, S - 28, 0);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.flipY = true;

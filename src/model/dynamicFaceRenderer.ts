@@ -90,10 +90,10 @@ export function createDynamicFaceRenderer(): DynamicFaceRenderer {
       ctx.translate(cx, cy);
       ctx.scale(1, ry / rx);
       const g = ctx.createRadialGradient(0, 0, rx * 0.05, 0, 0, rx);
-      g.addColorStop(0.0, `rgba(232, 134, 132, ${alpha})`);
-      g.addColorStop(0.38, `rgba(236, 152, 148, ${alpha * 0.62})`);
-      g.addColorStop(0.72, `rgba(240, 174, 166, ${alpha * 0.22})`);
-      g.addColorStop(1.0, 'rgba(240, 180, 172, 0)');
+      g.addColorStop(0.0, `rgba(216, 114, 98, ${alpha * 0.85})`);
+      g.addColorStop(0.38, `rgba(220, 130, 110, ${alpha * 0.54})`);
+      g.addColorStop(0.72, `rgba(224, 152, 128, ${alpha * 0.20})`);
+      g.addColorStop(1.0, 'rgba(232, 190, 158, 0)');
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(0, 0, rx, 0, Math.PI * 2);
@@ -484,29 +484,15 @@ export function createDynamicFaceRenderer(): DynamicFaceRenderer {
     const r = 0.068 * scaleX;
     ctx.save();
 
-    // Ultra-soft airbrushed warm skin tint beneath the nose tip (ZERO hard lines or dark dots)
-    const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, r * 2.6);
-    g.addColorStop(0.0, 'rgba(202, 144, 138, 0.26)');
-    g.addColorStop(0.45, 'rgba(214, 160, 152, 0.12)');
-    g.addColorStop(1.0, 'rgba(226, 178, 170, 0)');
+    // Soft warm skin tint beneath the nose tip (no hard lines on the face)
+    const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, r * 2.5);
+    g.addColorStop(0.0, 'rgba(148, 88, 62, 0.24)');
+    g.addColorStop(0.45, 'rgba(170, 110, 80, 0.10)');
+    g.addColorStop(1.0, 'rgba(232, 190, 158, 0)');
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.ellipse(cx, cy, r * 2.0, r * 1.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy, r * 1.9, r * 1.3, 0, 0, Math.PI * 2);
     ctx.fill();
-
-    // Sleek delicate vertical anime nose-bridge highlight sliver flowing evenly up the sculpted slope
-    const hlGrad = ctx.createLinearGradient(0, toCY(2.02), 0, toCY(1.16));
-    hlGrad.addColorStop(0.0, 'rgba(255, 246, 240, 0)');
-    hlGrad.addColorStop(0.32, 'rgba(255, 248, 244, 0.30)');
-    hlGrad.addColorStop(0.78, 'rgba(255, 250, 246, 0.56)');
-    hlGrad.addColorStop(1.0, 'rgba(255, 248, 244, 0)');
-    ctx.strokeStyle = hlGrad;
-    ctx.lineWidth = 5.5;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(cx, toCY(2.00));
-    ctx.lineTo(cx, toCY(1.18));
-    ctx.stroke();
 
     ctx.restore();
   };
@@ -533,11 +519,11 @@ export function createDynamicFaceRenderer(): DynamicFaceRenderer {
     const rightY = cy - rightLift;
 
     const lineGrad = ctx.createLinearGradient(leftX - 8, 0, rightX + 8, 0);
-    lineGrad.addColorStop(0.0, 'rgba(186, 118, 114, 0.0)');
-    lineGrad.addColorStop(0.14, 'rgba(176, 108, 104, 0.80)');
-    lineGrad.addColorStop(0.5, 'rgba(158, 92, 90, 0.96)');
-    lineGrad.addColorStop(0.86, 'rgba(176, 108, 104, 0.80)');
-    lineGrad.addColorStop(1.0, 'rgba(186, 118, 114, 0.0)');
+    lineGrad.addColorStop(0.0, 'rgba(154, 88, 72, 0.0)');
+    lineGrad.addColorStop(0.14, 'rgba(142, 78, 64, 0.84)');
+    lineGrad.addColorStop(0.5, 'rgba(122, 62, 52, 0.96)');
+    lineGrad.addColorStop(0.86, 'rgba(142, 78, 64, 0.84)');
+    lineGrad.addColorStop(1.0, 'rgba(154, 88, 72, 0.0)');
 
     if (mo <= 0.045) {
       // Seamless single continuous curved anime mouth line (smile / smirk / frown)!
@@ -568,8 +554,8 @@ export function createDynamicFaceRenderer(): DynamicFaceRenderer {
 
       // Tiny soft warm lower-lip shadow dimple
       const lg = ctx.createRadialGradient(cx, cy + midDrop + 12, 2, cx, cy + midDrop + 12, hw * 0.45);
-      lg.addColorStop(0, 'rgba(218, 158, 148, 0.30)');
-      lg.addColorStop(1, 'rgba(218, 158, 148, 0)');
+      lg.addColorStop(0, 'rgba(156, 98, 68, 0.34)');
+      lg.addColorStop(1, 'rgba(232, 190, 158, 0)');
       ctx.fillStyle = lg;
       ctx.beginPath();
       ctx.ellipse(cx, cy + midDrop + 12, hw * 0.45, 10, 0, 0, Math.PI * 2);
@@ -693,8 +679,8 @@ export function createDynamicFaceRenderer(): DynamicFaceRenderer {
 
     // Subtle soft lower-lip shadow below open chin
     const lg = ctx.createRadialGradient(cx, lMidY + 12, 2, cx, lMidY + 12, hw * 0.42);
-    lg.addColorStop(0, 'rgba(218, 158, 148, 0.28)');
-    lg.addColorStop(1, 'rgba(218, 158, 148, 0)');
+    lg.addColorStop(0, 'rgba(156, 98, 68, 0.32)');
+    lg.addColorStop(1, 'rgba(232, 190, 158, 0)');
     ctx.fillStyle = lg;
     ctx.beginPath();
     ctx.ellipse(cx, lMidY + 12, hw * 0.42, 9, 0, 0, Math.PI * 2);

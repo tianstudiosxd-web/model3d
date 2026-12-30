@@ -513,13 +513,18 @@ function createSculptedHeadGeometry(
   addCap(rings[rings.length - 1], true, crownUV);
   addCap(rings[0], false, skinUV);
 
-  // Selective 52-degree crease-angle smooth normals plus full smooth blending under the nose/philtrum
-  // so there are ZERO hard diagonal, horizontal, or midline shading lines beneath the sculpted nose.
+  // Pure area-weighted smooth normals across the inner front face (zero lines/creases
+  // inside the face) while keeping crisp flat-faceted bevel shading on the outermost
+  // jaw/face-edge vertices (tepi muka, |x| matching each ring's sideX rim).
+  const rimMaxXByY = new Map<number, number>();
+  for (const r of rings) {
+    rimMaxXByY.set(Math.round(r.y * 1000), r.sideX);
+  }
   const fVertCount = fPos.length / 3;
   const fSmoothNorm = new Float32Array(fNorm.length);
-  const cosCrease = Math.cos((52 * Math.PI) / 180);
   const cornerGroups = new Map<string, number[]>();
   const triArea = new Float32Array(fVertCount / 3);
+
   for (let t = 0; t < fVertCount / 3; t++) {
     const i0 = t * 9;
     const ax_ = fPos[i0 + 3] - fPos[i0];
@@ -533,8 +538,20 @@ function createSculptedHeadGeometry(
     const cz_ = ax_ * by_ - ay_ * bx_;
     triArea[t] = Math.hypot(cx_, cy_, cz_) * 0.5;
   }
+
   for (let v = 0; v < fVertCount; v++) {
-    const key = `${Math.round(fPos[v * 3] * 1000)},${Math.round(fPos[v * 3 + 1] * 1000)},${Math.round(fPos[v * 3 + 2] * 1000)}`;
+    const px = fPos[v * 3];
+    const py = fPos[v * 3 + 1];
+    const pz = fPos[v * 3 + 2];
+    const rimX = rimMaxXByY.get(Math.round(py * 1000));
+    const isOuterRim = rimX !== undefined && Math.abs(Math.abs(px) - rimX) < 0.01;
+    if (isOuterRim) {
+      fSmoothNorm[v * 3] = fNorm[v * 3];
+      fSmoothNorm[v * 3 + 1] = fNorm[v * 3 + 1];
+      fSmoothNorm[v * 3 + 2] = fNorm[v * 3 + 2];
+      continue;
+    }
+    const key = `${Math.round(px * 1000)},${Math.round(py * 1000)},${Math.round(pz * 1000)}`;
     let g = cornerGroups.get(key);
     if (!g) {
       g = [];
@@ -542,33 +559,25 @@ function createSculptedHeadGeometry(
     }
     g.push(v);
   }
+
   for (const group of cornerGroups.values()) {
-    const sampleV = group[0];
-    const vx = fPos[sampleV * 3];
-    const vy = fPos[sampleV * 3 + 1];
-    const isUnderNose = Math.abs(vx) < 0.34 && vy >= 0.72 && vy <= 1.24;
+    let sx = 0;
+    let sy = 0;
+    let sz = 0;
+    for (const vj of group) {
+      const w = Math.max(0.001, triArea[Math.floor(vj / 3)]);
+      sx += fNorm[vj * 3] * w;
+      sy += fNorm[vj * 3 + 1] * w;
+      sz += fNorm[vj * 3 + 2] * w;
+    }
+    const len = Math.hypot(sx, sy, sz) || 1;
+    const nx = sx / len;
+    const ny = sy / len;
+    const nz = sz / len;
     for (const vi of group) {
-      const nix = fNorm[vi * 3];
-      const niy = fNorm[vi * 3 + 1];
-      const niz = fNorm[vi * 3 + 2];
-      let sx = 0;
-      let sy = 0;
-      let sz = 0;
-      for (const vj of group) {
-        const njx = fNorm[vj * 3];
-        const njy = fNorm[vj * 3 + 1];
-        const njz = fNorm[vj * 3 + 2];
-        if (isUnderNose || nix * njx + niy * njy + niz * njz >= cosCrease) {
-          const w = Math.max(0.001, triArea[Math.floor(vj / 3)]);
-          sx += njx * w;
-          sy += njy * w;
-          sz += njz * w;
-        }
-      }
-      const len = Math.hypot(sx, sy, sz) || 1;
-      fSmoothNorm[vi * 3] = sx / len;
-      fSmoothNorm[vi * 3 + 1] = sy / len;
-      fSmoothNorm[vi * 3 + 2] = sz / len;
+      fSmoothNorm[vi * 3] = nx;
+      fSmoothNorm[vi * 3 + 1] = ny;
+      fSmoothNorm[vi * 3 + 2] = nz;
     }
   }
 
@@ -645,7 +654,7 @@ export function createMaleCharacter(): MaleCharacterRig {
   });
   extraMaterials.push(shortsMaterial);
 
-  // Silky-smooth 1024x1024 anime front face skin material with soft matte-satin finish
+  // Smooth front face skin material (uses hybrid normals so center face stays smooth while outer jawbone is sharp!)
   const faceSkinMaterial = new THREE.MeshStandardMaterial({
     map: smoothSkinTex,
     roughness: 0.68,
@@ -1121,13 +1130,15 @@ export function createMaleCharacter(): MaleCharacterRig {
       { y: 15.72 + LEG_EXT, w: 4.80, d: 2.66, weights: [{ bone: 'body', w: 1.0 }] },
       { y: 16.65 + LEG_EXT, w: 5.00, d: 2.76, weights: [{ bone: 'body', w: 1.0 }] },
       { y: 17.55 + LEG_EXT, w: 5.18, d: 2.86, weights: [{ bone: 'body', w: 1.0 }] },
-      // Lean athletic V-taper ribcage / chest
+      // Lean athletic V-taper ribcage / chest aligned with the arm shoulder line
+      // (outer torso corners follow exact arm slope angles so zero excess torso sticks out!)
       { y: 18.85 + LEG_EXT, w: 5.56, d: 2.98, z: -0.01, weights: [{ bone: 'body', w: 1.0 }] },
       { y: 20.15 + LEG_EXT, w: 6.02, d: 3.08, z: -0.02, weights: [{ bone: 'body', w: 1.0 }] },
-      { y: 21.45 + LEG_EXT, w: 6.38, d: 3.12, z: -0.04, weights: [{ bone: 'body', w: 1.0 }] },
-      { y: 22.55 + LEG_EXT, w: 6.46, d: 3.06, z: -0.05, weights: [{ bone: 'body', w: 1.0 }] },
-      // Trapezius slope into neck base
-      { y: 23.02 + LEG_EXT, w: 4.35, d: 2.46, z: -0.01, weights: [{ bone: 'body', w: 1.0 }] },
+      { y: 21.45 + LEG_EXT, w: 6.18, d: 3.12, z: -0.04, weights: [{ bone: 'body', w: 1.0 }] },
+      { y: 22.15 + LEG_EXT, w: 5.96, d: 2.92, z: -0.04, weights: [{ bone: 'body', w: 1.0 }] },
+      { y: 22.55 + LEG_EXT, w: 5.36, d: 2.66, z: -0.03, weights: [{ bone: 'body', w: 1.0 }] },
+      // Trapezius slope parallel to the upper shoulder edge into neck base
+      { y: 22.92 + LEG_EXT, w: 4.02, d: 2.28, z: 0.01, weights: [{ bone: 'body', w: 1.0 }] },
       { y: 23.38 + LEG_EXT, w: 1.72, d: 1.50, z: 0.14, weights: [{ bone: 'body', w: 0.92 }, { bone: 'head', w: 0.08 }] },
       // Continuous slender anime neck tailored to the slightly lowered, proportioned head (ZERO neck ball, ZERO chin clip!)
       { y: 23.70 + LEG_EXT, w: 1.48, d: 1.38, z: 0.20, weights: [{ bone: 'body', w: 0.68 }, { bone: 'head', w: 0.32 }] },
@@ -1154,15 +1165,15 @@ export function createMaleCharacter(): MaleCharacterRig {
       },
       {
         startRing: 9,
-        endRing: 11,
+        endRing: 12,
         front: R.skinPlain,
         back: R.skinPlain,
         left: R.skinPlain,
         right: R.skinPlain,
       },
       {
-        startRing: 11,
-        endRing: 15,
+        startRing: 12,
+        endRing: 16,
         front: R.neck,
         back: R.skinPlain,
         left: R.skinPlain,
@@ -1509,10 +1520,10 @@ export function createMaleCharacter(): MaleCharacterRig {
         { y: 18.65 + LEG_EXT, w: 1.68, d: 1.70, x: colX, z: 0.00, weights: [{ bone: armName, w: 1.0 }] },
         { y: 19.75 + LEG_EXT, w: 1.80, d: 1.82, x: colX, z: 0.00, weights: [{ bone: armName, w: 1.0 }] },
         { y: 20.85 + LEG_EXT, w: 1.94, d: 1.92, x: colX, z: 0.00, weights: [{ bone: armName, w: 1.0 }] },
-        // Contoured deltoid shoulder tucked smoothly into chest/trapezius (ZERO ball, ZERO step!)
-        { y: 21.75 + LEG_EXT, w: 2.00, d: 2.00, x: sign * 3.50, z: -0.02, weights: [{ bone: armName, w: 0.76 }, { bone: 'body', w: 0.24 }] },
-        { y: 22.35 + LEG_EXT, w: 1.88, d: 1.98, x: sign * 3.16, z: -0.03, weights: [{ bone: armName, w: 0.44 }, { bone: 'body', w: 0.56 }] },
-        { y: 22.72 + LEG_EXT, w: 1.62, d: 1.88, x: sign * 2.58, z: -0.03, weights: [{ bone: armName, w: 0.12 }, { bone: 'body', w: 0.88 }] },
+        // Contoured deltoid shoulder matching the outer torso corner line (ZERO ball, ZERO excess edge!)
+        { y: 21.75 + LEG_EXT, w: 2.00, d: 2.04, x: sign * 3.50, z: -0.02, weights: [{ bone: armName, w: 0.76 }, { bone: 'body', w: 0.24 }] },
+        { y: 22.35 + LEG_EXT, w: 1.88, d: 2.04, x: sign * 3.16, z: -0.03, weights: [{ bone: armName, w: 0.44 }, { bone: 'body', w: 0.56 }] },
+        { y: 22.72 + LEG_EXT, w: 1.62, d: 1.94, x: sign * 2.58, z: -0.03, weights: [{ bone: armName, w: 0.12 }, { bone: 'body', w: 0.88 }] },
       ],
       bands: [
         {
@@ -1654,63 +1665,64 @@ export function createMaleCharacter(): MaleCharacterRig {
     { y: 4.28, frontZ: -1.02, backZ: 1.66, frontHW: 0.72, backHW: 0.66, sideX: 1.08, sideFrontZ: -0.62, sideBackZ: 0.88 },
   ];
 
-  // True deep 3D sculpted anime head (143 explicit nodes, 240 faces, 30° crease-angle normals):
-  // dramatic egg/wedge horizontal wrap (0.50-0.98 sweep mid->outer), bold 0.22 brow overhang over
-  // recessed orbital eye sockets, razor-sharp -2.64 anime nose tip, curved cheekbones & leaned
-  // lower cheeks, crisp lips, downward-tapered V-chin tucked cleanly below the lips (y=-0.24),
-  // and diagonal rising mandibular jawline.
+  // Smooth clean inner front face (zero lines) paired with 4 distinct, evenly spaced
+  // low-poly bends right along the front face outer edge (tepi muka) and jawbone:
+  // Bend 1 (gonion corner, y=1.12, x=2.02, ~23.8° turn)
+  // Bend 2 (upper-mid edge corner, y=0.72, x=1.94, ~23.7° turn)
+  // Bend 3 (lower-mid edge corner, y=0.32, x=1.66, ~19.2° turn)
+  // Bend 4 (under-chin edge corner, y=-0.04, x=1.16, ~20.3° turn) -> V-chin tip (y=-0.30, x=0.22)
   const headRings: HeadRing[] = [
     {
-      y: -0.24, frontZ: -1.76, backZ: -0.78, frontHW: 0.34, backHW: 0.28, sideX: 0.48, sideFrontZ: -1.36, sideBackZ: -0.88,
-      frontProfile: [[0.00, -1.84], [0.10, -1.80], [0.22, -1.69], [0.34, -1.56], [0.42, -1.45], [0.48, -1.36]], // lowered downward V-chin tip tucked back
+      y: -0.30, frontZ: -1.78, backZ: -1.02, frontHW: 0.18, backHW: 0.16, sideX: 0.22, sideFrontZ: -1.42, sideBackZ: -1.08,
+      frontProfile: [[0.00, -1.84], [0.06, -1.80], [0.13, -1.70], [0.18, -1.58], [0.21, -1.49], [0.22, -1.42]], // V-chin tip
     },
     {
-      y: 0.04, frontZ: -1.82, backZ: -0.42, frontHW: 0.66, backHW: 0.48, sideX: 0.98, sideFrontZ: -1.26, sideBackZ: -0.60,
-      frontProfile: [[0.00, -1.93], [0.16, -1.89], [0.40, -1.76], [0.66, -1.58], [0.84, -1.42], [0.98, -1.26]], // vertical sleek lower chin
+      y: -0.04, frontZ: -1.82, backZ: -0.64, frontHW: 0.74, backHW: 0.38, sideX: 1.16, sideFrontZ: -1.30, sideBackZ: -0.68,
+      frontProfile: [[0.00, -1.93], [0.16, -1.89], [0.46, -1.76], [0.74, -1.59], [0.99, -1.43], [1.16, -1.30]], // Lekukan 4 (under-chin edge corner)
     },
     {
-      y: 0.28, frontZ: -1.86, backZ: 0.00, frontHW: 0.86, backHW: 0.62, sideX: 1.34, sideFrontZ: -1.18, sideBackZ: -0.28,
-      frontProfile: [[0.00, -1.95], [0.18, -1.91], [0.52, -1.77], [0.86, -1.56], [1.14, -1.36], [1.34, -1.18]], // gentle chin hollow
+      y: 0.32, frontZ: -1.86, backZ: 0.46, frontHW: 1.06, backHW: 0.66, sideX: 1.66, sideFrontZ: -1.16, sideBackZ: 0.14,
+      frontProfile: [[0.00, -1.95], [0.20, -1.91], [0.60, -1.76], [1.06, -1.55], [1.42, -1.35], [1.66, -1.16]], // Lekukan 3 (lower-mid edge corner)
     },
     {
-      y: 0.46, frontZ: -1.88, backZ: 0.34, frontHW: 0.98, backHW: 0.70, sideX: 1.54, sideFrontZ: -1.14, sideBackZ: -0.02,
-      frontProfile: [[0.00, -2.06], [0.20, -1.99], [0.58, -1.82], [0.98, -1.58], [1.30, -1.34], [1.54, -1.14]], // soft lower lip
+      y: 0.46, frontZ: -1.88, backZ: 0.71, frontHW: 1.13, backHW: 0.72, sideX: 1.76, sideFrontZ: -1.12, sideBackZ: 0.33,
+      frontProfile: [[0.00, -2.06], [0.21, -1.99], [0.64, -1.80], [1.13, -1.54], [1.50, -1.32], [1.76, -1.12]], // straight Seg 3 (collinear)
     },
     {
-      y: 0.62, frontZ: -1.88, backZ: 0.66, frontHW: 1.08, backHW: 0.76, sideX: 1.72, sideFrontZ: -1.10, sideBackZ: 0.26,
-      frontProfile: [[0.00, -1.99], [0.22, -1.94], [0.64, -1.78], [1.08, -1.50], [1.46, -1.28], [1.72, -1.10]], // mouth tuck & leaned cheek
+      y: 0.60, frontZ: -1.88, backZ: 0.96, frontHW: 1.20, backHW: 0.79, sideX: 1.86, sideFrontZ: -1.08, sideBackZ: 0.52,
+      frontProfile: [[0.00, -1.99], [0.22, -1.94], [0.68, -1.76], [1.20, -1.49], [1.59, -1.28], [1.86, -1.08]], // straight Seg 3 (collinear)
     },
     {
-      y: 0.76, frontZ: -1.88, backZ: 0.92, frontHW: 1.15, backHW: 0.82, sideX: 1.81, sideFrontZ: -1.08, sideBackZ: 0.48,
-      frontProfile: [[0.00, -2.10], [0.22, -2.01], [0.68, -1.82], [1.15, -1.52], [1.55, -1.28], [1.81, -1.08]], // upper lip / philtrum
+      y: 0.72, frontZ: -1.88, backZ: 1.18, frontHW: 1.26, backHW: 0.84, sideX: 1.94, sideFrontZ: -1.04, sideBackZ: 0.68,
+      frontProfile: [[0.00, -2.10], [0.22, -2.01], [0.71, -1.80], [1.26, -1.50], [1.66, -1.25], [1.94, -1.04]], // Lekukan 2 (upper-mid edge corner)
     },
     {
-      y: 0.98, frontZ: -1.88, backZ: 1.36, frontHW: 1.22, backHW: 0.86, sideX: 1.90, sideFrontZ: -1.08, sideBackZ: 0.74,
-      frontProfile: [[0.00, -2.02], [0.24, -1.96], [0.72, -1.80], [1.22, -1.54], [1.62, -1.30], [1.90, -1.08]], // subnasale / gonion jaw
+      y: 1.12, frontZ: -1.88, backZ: 1.68, frontHW: 1.34, backHW: 0.90, sideX: 2.02, sideFrontZ: -0.94, sideBackZ: 1.06,
+      frontProfile: [[0.00, -2.12], [0.24, -1.99], [0.75, -1.84], [1.34, -1.54], [1.74, -1.22], [2.02, -0.94]], // Lekukan 1 (gonion edge corner)
     },
     {
-      y: 1.18, frontZ: -1.88, backZ: 1.66, frontHW: 1.27, backHW: 0.88, sideX: 1.92, sideFrontZ: -1.08, sideBackZ: 0.95,
-      frontProfile: [[0.00, -2.44], [0.24, -2.05], [0.76, -1.92], [1.27, -1.66], [1.65, -1.34], [1.92, -1.08]], // refined anime nose tip + cheek
+      y: 1.18, frontZ: -1.88, backZ: 1.71, frontHW: 1.34, backHW: 0.90, sideX: 2.01, sideFrontZ: -0.96, sideBackZ: 1.07,
+      frontProfile: [[0.00, -2.44], [0.24, -2.05], [0.76, -1.92], [1.34, -1.64], [1.73, -1.23], [2.01, -0.96]], // straight Seg 1 (collinear)
     },
     {
-      y: 1.48, frontZ: -1.88, backZ: 1.85, frontHW: 1.32, backHW: 0.90, sideX: 1.94, sideFrontZ: -1.08, sideBackZ: 1.12,
-      frontProfile: [[0.00, -2.28], [0.22, -2.02], [0.78, -1.90], [1.32, -1.66], [1.68, -1.32], [1.94, -1.08]], // evenly sloped lower nose bridge + cheekbone arch
+      y: 1.48, frontZ: -1.88, backZ: 1.85, frontHW: 1.32, backHW: 0.90, sideX: 1.94, sideFrontZ: -1.04, sideBackZ: 1.12,
+      frontProfile: [[0.00, -2.28], [0.22, -2.02], [0.78, -1.90], [1.32, -1.66], [1.68, -1.30], [1.94, -1.04]], // cheek base
     },
     {
-      y: 1.78, frontZ: -1.88, backZ: 1.91, frontHW: 1.33, backHW: 0.92, sideX: 1.95, sideFrontZ: -1.07, sideBackZ: 1.15,
-      frontProfile: [[0.00, -2.12], [0.22, -1.94], [0.79, -1.82], [1.33, -1.56], [1.69, -1.27], [1.95, -1.07]], // evenly sloped mid nose bridge + lower eye socket
+      y: 1.78, frontZ: -1.88, backZ: 1.91, frontHW: 1.33, backHW: 0.92, sideX: 1.95, sideFrontZ: -1.05, sideBackZ: 1.15,
+      frontProfile: [[0.00, -2.12], [0.22, -1.94], [0.79, -1.82], [1.33, -1.56], [1.69, -1.26], [1.95, -1.05]], // smooth mid nose & eye plane
     },
     {
       y: 2.08, frontZ: -1.88, backZ: 1.96, frontHW: 1.34, backHW: 0.94, sideX: 1.96, sideFrontZ: -1.06, sideBackZ: 1.18,
-      frontProfile: [[0.00, -1.96], [0.22, -1.87], [0.80, -1.76], [1.34, -1.50], [1.70, -1.24], [1.96, -1.06]], // sleek nasion + deep recessed eye sockets
+      frontProfile: [[0.00, -1.96], [0.22, -1.87], [0.80, -1.76], [1.34, -1.50], [1.70, -1.24], [1.96, -1.06]], // smooth eye socket
     },
     {
       y: 2.65, frontZ: -1.90, backZ: 2.02, frontHW: 1.32, backHW: 0.96, sideX: 1.98, sideFrontZ: -1.08, sideBackZ: 1.22,
-      frontProfile: [[0.00, -2.20], [0.24, -2.12], [0.80, -1.98], [1.32, -1.68], [1.68, -1.36], [1.98, -1.08]], // bold brow ridge overhang
+      frontProfile: [[0.00, -2.20], [0.24, -2.12], [0.80, -1.98], [1.32, -1.68], [1.68, -1.36], [1.98, -1.08]], // brow ridge
     },
     {
       y: 3.55, frontZ: -1.86, backZ: 2.10, frontHW: 1.22, backHW: 0.94, sideX: 1.92, sideFrontZ: -1.02, sideBackZ: 1.22,
-      frontProfile: [[0.00, -1.98], [0.26, -1.94], [0.76, -1.82], [1.22, -1.56], [1.60, -1.28], [1.92, -1.02]], // curved anime forehead
+      frontProfile: [[0.00, -1.98], [0.26, -1.94], [0.76, -1.82], [1.22, -1.56], [1.60, -1.28], [1.92, -1.02]], // forehead
     },
     {
       y: 4.02, frontZ: -1.56, backZ: 1.98, frontHW: 1.02, backHW: 0.88, sideX: 1.60, sideFrontZ: -0.88, sideBackZ: 1.12,

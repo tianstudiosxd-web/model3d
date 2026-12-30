@@ -108,19 +108,19 @@ export function createMaleTextureAtlas(): MaleTextureAtlas {
   const ctx = canvas.getContext('2d')!;
   ctx.imageSmoothingEnabled = false;
 
-  // Base fill
-  ctx.fillStyle = '#f7ddd2';
+  // Base fill (natural warm skin tone)
+  ctx.fillStyle = '#e8be9e';
   ctx.fillRect(0, 0, size, size);
 
-  // Palette closely matched to reference portrait creamy-peach fair skin tone
+  // Natural warm peach-beige skin palette (warna kulit)
   const SKIN = {
-    hi: '#fcebe3',
-    base: '#f7ddd2',
-    mid: '#eccdc2',
-    shadow: '#dfb7ab',
-    deep: '#cfa096',
-    line: '#bc8d83',
-    nail: '#fceee8',
+    hi: '#f4d5bb',
+    base: '#e8be9e',
+    mid: '#d9a985',
+    shadow: '#c38c67',
+    deep: '#a66e4c',
+    line: '#8a593c',
+    nail: '#f3d8c4',
   };
 
   const HAIR = {
@@ -723,10 +723,10 @@ export function createMaleTextureAtlas(): MaleTextureAtlas {
     ctx.fillStyle = '#de8891';
     ctx.fillRect(r.x + 3, r.y + 2, r.w - 6, r.h - 4);
   }
-  fillBlock(regions.lip, '#8f5247');
+  fillBlock(regions.lip, '#8f4f42');
   {
     const r = regions.blush;
-    fillBlock(r, '#eaa596');
+    fillBlock(r, '#d98874');
   }
 
   // --- Grip Test Props ---
@@ -768,7 +768,7 @@ export function createMaleTextureAtlas(): MaleTextureAtlas {
   outCanvas.height = outSize;
   const outCtx = outCanvas.getContext('2d')!;
   outCtx.imageSmoothingEnabled = false;
-  outCtx.fillStyle = '#f7ddd2';
+  outCtx.fillStyle = '#e8be9e';
   outCtx.fillRect(0, 0, outSize, outSize);
 
   const keys = Object.keys(regions) as (keyof MaleTextureAtlas['regions'])[];
