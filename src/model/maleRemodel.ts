@@ -345,6 +345,45 @@ function createDynamicFaceOverlayGeometry(
   return geo;
 }
 
+// Smooth rounded back/side arc (CCW from +Y) eliminating the sharp cheek-to-side slab edge.
+// Shared between head geometry generation and Hair Layer 1 exact clearance fitting.
+function getHeadBackRingPts(r: HeadRing): Vec3[] {
+  const midSideZ = (r.sideFrontZ + r.sideBackZ) * 0.5;
+  const bulgeX = r.sideX + Math.min(0.06, Math.max(0.0, (r.sideBackZ - r.sideFrontZ) * 0.032));
+  const q1Z = r.sideFrontZ + (r.sideBackZ - r.sideFrontZ) * 0.25;
+  const q3Z = r.sideFrontZ + (r.sideBackZ - r.sideFrontZ) * 0.75;
+  const qX = r.sideX + (bulgeX - r.sideX) * 0.72;
+  return [
+    [-r.sideX, r.y, r.sideFrontZ],
+    [-qX, r.y, q1Z],
+    [-bulgeX, r.y, midSideZ],
+    [-qX, r.y, q3Z],
+    [-r.sideX, r.y, r.sideBackZ],
+    [-r.backHW, r.y, r.backZ],
+    [r.backHW, r.y, r.backZ],
+    [r.sideX, r.y, r.sideBackZ],
+    [qX, r.y, q3Z],
+    [bulgeX, r.y, midSideZ],
+    [qX, r.y, q1Z],
+    [r.sideX, r.y, r.sideFrontZ],
+  ];
+}
+
+// True 11-node (10-facet) sculpted low-poly anime front arc matching explicit anatomical planes:
+// sideSkull -> temple/jawBevel -> outerEye/zygomatic -> eyeSocket/cheekApple -> noseWing -> midline
+function getHeadFrontRingPts(r: HeadRing): Vec3[] {
+  const nodes = getFrontHalfNodes(r);
+  const out: Vec3[] = [];
+  for (let i = nodes.length - 1; i >= 1; i--) {
+    out.push([nodes[i][0], r.y, nodes[i][1]]);
+  }
+  out.push([0, r.y, nodes[0][1]]);
+  for (let i = 1; i < nodes.length; i++) {
+    out.push([-nodes[i][0], r.y, nodes[i][1]]);
+  }
+  return out;
+}
+
 /**
  * Builds the crisp low-poly faceted anime head matching the defined chin,
  * angled jaw corner, and flat cheek bevels of the reference portrait while
@@ -372,30 +411,8 @@ function createSculptedHeadGeometry(
   const ac = new THREE.Vector3();
   const n = new THREE.Vector3();
 
-  // Back/side arc (CCW from +Y)
-  const getBackRingPts = (r: HeadRing): Vec3[] => [
-    [-r.sideX, r.y, r.sideFrontZ],
-    [-r.sideX, r.y, r.sideBackZ],
-    [-r.backHW, r.y, r.backZ],
-    [r.backHW, r.y, r.backZ],
-    [r.sideX, r.y, r.sideBackZ],
-    [r.sideX, r.y, r.sideFrontZ],
-  ];
-
-  // True 11-node (10-facet) sculpted low-poly anime front arc matching explicit anatomical planes:
-  // sideSkull -> temple/jawBevel -> outerEye/zygomatic -> eyeSocket/cheekApple -> noseWing -> midline
-  const getFrontRingPts = (r: HeadRing): Vec3[] => {
-    const nodes = getFrontHalfNodes(r);
-    const out: Vec3[] = [];
-    for (let i = nodes.length - 1; i >= 1; i--) {
-      out.push([nodes[i][0], r.y, nodes[i][1]]);
-    }
-    out.push([0, r.y, nodes[0][1]]);
-    for (let i = 1; i < nodes.length; i++) {
-      out.push([-nodes[i][0], r.y, nodes[i][1]]);
-    }
-    return out;
-  };
+  const getBackRingPts = getHeadBackRingPts;
+  const getFrontRingPts = getHeadFrontRingPts;
 
   const pushTri = (p0: Vec3, p1: Vec3, p2: Vec3, uv0: [number, number], uv1: [number, number], uv2: [number, number]) => {
     a.set(p0[0], p0[1], p0[2]);
@@ -513,71 +530,84 @@ function createSculptedHeadGeometry(
   addCap(rings[rings.length - 1], true, crownUV);
   addCap(rings[0], false, skinUV);
 
-  // Pure area-weighted smooth normals across the inner front face (zero lines/creases
-  // inside the face) while keeping crisp flat-faceted bevel shading on the outermost
-  // jaw/face-edge vertices (tepi muka, |x| matching each ring's sideX rim).
-  const rimMaxXByY = new Map<number, number>();
-  for (const r of rings) {
-    rimMaxXByY.set(Math.round(r.y * 1000), r.sideX);
-  }
+  // Unified smooth normals across the entire face AND side/back head walls (keeping
+  // only horizontal top/bottom caps crisp). Uses direction-balanced averaging (unit
+  // triangle normals) so large side quads NEVER overpower thin cheek bevels into a
+  // dark vertical edge line, making the face edge blend completely seamlessly.
   const fVertCount = fPos.length / 3;
   const fSmoothNorm = new Float32Array(fNorm.length);
-  const cornerGroups = new Map<string, number[]>();
-  const triArea = new Float32Array(fVertCount / 3);
-
-  for (let t = 0; t < fVertCount / 3; t++) {
-    const i0 = t * 9;
-    const ax_ = fPos[i0 + 3] - fPos[i0];
-    const ay_ = fPos[i0 + 4] - fPos[i0 + 1];
-    const az_ = fPos[i0 + 5] - fPos[i0 + 2];
-    const bx_ = fPos[i0 + 6] - fPos[i0];
-    const by_ = fPos[i0 + 7] - fPos[i0 + 1];
-    const bz_ = fPos[i0 + 8] - fPos[i0 + 2];
-    const cx_ = ay_ * bz_ - az_ * by_;
-    const cy_ = az_ * bx_ - ax_ * bz_;
-    const cz_ = ax_ * by_ - ay_ * bx_;
-    triArea[t] = Math.hypot(cx_, cy_, cz_) * 0.5;
-  }
+  const fCornerGroups = new Map<string, number[]>();
 
   for (let v = 0; v < fVertCount; v++) {
-    const px = fPos[v * 3];
-    const py = fPos[v * 3 + 1];
-    const pz = fPos[v * 3 + 2];
-    const rimX = rimMaxXByY.get(Math.round(py * 1000));
-    const isOuterRim = rimX !== undefined && Math.abs(Math.abs(px) - rimX) < 0.01;
-    if (isOuterRim) {
-      fSmoothNorm[v * 3] = fNorm[v * 3];
-      fSmoothNorm[v * 3 + 1] = fNorm[v * 3 + 1];
-      fSmoothNorm[v * 3 + 2] = fNorm[v * 3 + 2];
-      continue;
-    }
-    const key = `${Math.round(px * 1000)},${Math.round(py * 1000)},${Math.round(pz * 1000)}`;
-    let g = cornerGroups.get(key);
+    const key = `${Math.round(fPos[v * 3] * 1000)},${Math.round(fPos[v * 3 + 1] * 1000)},${Math.round(fPos[v * 3 + 2] * 1000)}`;
+    let g = fCornerGroups.get(key);
     if (!g) {
       g = [];
-      cornerGroups.set(key, g);
+      fCornerGroups.set(key, g);
     }
     g.push(v);
   }
 
-  for (const group of cornerGroups.values()) {
+  const bVertCount = positions.length / 3;
+  const bSmoothNorm = new Float32Array(normals);
+  const bWallGroups = new Map<string, number[]>();
+  const bIsCapTri = new Uint8Array(bVertCount / 3);
+
+  for (let t = 0; t < bVertCount / 3; t++) {
+    if (Math.abs(normals[t * 9 + 1]) > 0.92) {
+      bIsCapTri[t] = 1;
+    }
+  }
+
+  for (let v = 0; v < bVertCount; v++) {
+    if (bIsCapTri[Math.floor(v / 3)]) continue;
+    const key = `${Math.round(positions[v * 3] * 1000)},${Math.round(positions[v * 3 + 1] * 1000)},${Math.round(positions[v * 3 + 2] * 1000)}`;
+    let g = bWallGroups.get(key);
+    if (!g) {
+      g = [];
+      bWallGroups.set(key, g);
+    }
+    g.push(v);
+  }
+
+  const allKeys = new Set<string>([...fCornerGroups.keys(), ...bWallGroups.keys()]);
+  for (const key of allKeys) {
     let sx = 0;
     let sy = 0;
     let sz = 0;
-    for (const vj of group) {
-      const w = Math.max(0.001, triArea[Math.floor(vj / 3)]);
-      sx += fNorm[vj * 3] * w;
-      sy += fNorm[vj * 3 + 1] * w;
-      sz += fNorm[vj * 3 + 2] * w;
+    const fGroup = fCornerGroups.get(key);
+    if (fGroup) {
+      for (const fi of fGroup) {
+        sx += fNorm[fi * 3];
+        sy += fNorm[fi * 3 + 1];
+        sz += fNorm[fi * 3 + 2];
+      }
+    }
+    const bGroup = bWallGroups.get(key);
+    if (bGroup) {
+      for (const bi of bGroup) {
+        sx += normals[bi * 3];
+        sy += normals[bi * 3 + 1];
+        sz += normals[bi * 3 + 2];
+      }
     }
     const len = Math.hypot(sx, sy, sz) || 1;
     const nx = sx / len;
     const ny = sy / len;
     const nz = sz / len;
-    for (const vi of group) {
-      fSmoothNorm[vi * 3] = nx;
-      fSmoothNorm[vi * 3 + 1] = ny;
-      fSmoothNorm[vi * 3 + 2] = nz;
+    if (fGroup) {
+      for (const fi of fGroup) {
+        fSmoothNorm[fi * 3] = nx;
+        fSmoothNorm[fi * 3 + 1] = ny;
+        fSmoothNorm[fi * 3 + 2] = nz;
+      }
+    }
+    if (bGroup) {
+      for (const bi of bGroup) {
+        bSmoothNorm[bi * 3] = nx;
+        bSmoothNorm[bi * 3 + 1] = ny;
+        bSmoothNorm[bi * 3 + 2] = nz;
+      }
     }
   }
 
@@ -591,7 +621,7 @@ function createSculptedHeadGeometry(
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(bSmoothNorm, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
   geo.computeBoundingSphere();
   geo.computeBoundingBox();
@@ -654,11 +684,11 @@ export function createMaleCharacter(): MaleCharacterRig {
   });
   extraMaterials.push(shortsMaterial);
 
-  // Smooth front face skin material (uses hybrid normals so center face stays smooth while outer jawbone is sharp!)
+  // Smooth front face skin material matched 1:1 with the side/back head PBR so zero sheen seam shows
   const faceSkinMaterial = new THREE.MeshStandardMaterial({
     map: smoothSkinTex,
-    roughness: 0.68,
-    metalness: 0.0,
+    roughness: 0.74,
+    metalness: 0.04,
     side: THREE.FrontSide,
   });
   extraMaterials.push(faceSkinMaterial);
@@ -1137,14 +1167,16 @@ export function createMaleCharacter(): MaleCharacterRig {
       { y: 21.45 + LEG_EXT, w: 6.18, d: 3.12, z: -0.04, weights: [{ bone: 'body', w: 1.0 }] },
       { y: 22.15 + LEG_EXT, w: 5.96, d: 2.92, z: -0.04, weights: [{ bone: 'body', w: 1.0 }] },
       { y: 22.55 + LEG_EXT, w: 5.36, d: 2.66, z: -0.03, weights: [{ bone: 'body', w: 1.0 }] },
-      // Trapezius slope parallel to the upper shoulder edge into neck base
+      // Trapezius slope into human-proportioned neck curving cleanly up into the occipital skull
       { y: 22.92 + LEG_EXT, w: 4.02, d: 2.28, z: 0.01, weights: [{ bone: 'body', w: 1.0 }] },
-      { y: 23.38 + LEG_EXT, w: 1.72, d: 1.50, z: 0.14, weights: [{ bone: 'body', w: 0.92 }, { bone: 'head', w: 0.08 }] },
-      // Continuous slender anime neck tailored to the slightly lowered, proportioned head (ZERO neck ball, ZERO chin clip!)
-      { y: 23.70 + LEG_EXT, w: 1.48, d: 1.38, z: 0.20, weights: [{ bone: 'body', w: 0.68 }, { bone: 'head', w: 0.32 }] },
-      { y: 24.05 + LEG_EXT, w: 1.32, d: 1.28, z: 0.26, weights: [{ bone: 'body', w: 0.34 }, { bone: 'head', w: 0.66 }] },
-      { y: 24.42 + LEG_EXT, w: 1.24, d: 1.22, z: 0.30, weights: [{ bone: 'head', w: 1.0 }] },
-      { y: 24.72 + LEG_EXT, w: 1.20, d: 1.18, z: 0.32, weights: [{ bone: 'head', w: 1.0 }] },
+      { y: 23.38 + LEG_EXT, w: 1.74, d: 1.48, z: 0.14, weights: [{ bone: 'body', w: 0.90 }, { bone: 'head', w: 0.10 }] },
+      { y: 23.70 + LEG_EXT, w: 1.50, d: 1.36, z: 0.20, weights: [{ bone: 'body', w: 0.64 }, { bone: 'head', w: 0.36 }] },
+      // Nape rises cleanly behind the jaw and welds smoothly inside the occipital skull base
+      { y: 24.05 + LEG_EXT, w: 1.38, d: 1.30, z: 0.26, weights: [{ bone: 'body', w: 0.28 }, { bone: 'head', w: 0.72 }] },
+      { y: 24.42 + LEG_EXT, w: 1.40, d: 1.34, z: 0.34, weights: [{ bone: 'head', w: 1.0 }] },
+      { y: 24.75 + LEG_EXT, w: 1.52, d: 1.44, z: 0.46, weights: [{ bone: 'head', w: 1.0 }] },
+      { y: 25.08 + LEG_EXT, w: 1.78, d: 1.64, z: 0.62, weights: [{ bone: 'head', w: 1.0 }] },
+      { y: 25.25 + LEG_EXT, w: 1.92, d: 1.72, z: 0.66, weights: [{ bone: 'head', w: 1.0 }] },
     ],
     bands: [
       {
@@ -1173,7 +1205,7 @@ export function createMaleCharacter(): MaleCharacterRig {
       },
       {
         startRing: 12,
-        endRing: 16,
+        endRing: 18,
         front: R.neck,
         back: R.skinPlain,
         left: R.skinPlain,
@@ -1665,56 +1697,59 @@ export function createMaleCharacter(): MaleCharacterRig {
     { y: 4.28, frontZ: -1.02, backZ: 1.66, frontHW: 0.72, backHW: 0.66, sideX: 1.08, sideFrontZ: -0.62, sideBackZ: 0.88 },
   ];
 
-  // Smooth clean inner front face (zero lines) paired with 4 distinct, evenly spaced
-  // low-poly bends right along the front face outer edge (tepi muka) and jawbone:
-  // Bend 1 (gonion corner, y=1.12, x=2.02, ~23.8° turn)
-  // Bend 2 (upper-mid edge corner, y=0.72, x=1.94, ~23.7° turn)
-  // Bend 3 (lower-mid edge corner, y=0.32, x=1.66, ~19.2° turn)
-  // Bend 4 (under-chin edge corner, y=-0.04, x=1.16, ~20.3° turn) -> V-chin tip (y=-0.30, x=0.22)
+  // Sleek smooth 3D anime male face with a crisp ~30-degree diagonal jawline matching the
+  // side reference sketch: tucked rounded chin base, straight mandibular sweep to a firm
+  // gonion corner directly beneath the earlobe (y=0.56, z=0.14), and a near-vertical ramus
+  // rising cleanly into the bottom of the ear (y=1.18, z=0.28).
+  // Upper/back skull (y >= 1.78) stays aligned with hairBackRings so hair remains unchanged.
   const headRings: HeadRing[] = [
     {
-      y: -0.30, frontZ: -1.78, backZ: -1.02, frontHW: 0.18, backHW: 0.16, sideX: 0.22, sideFrontZ: -1.42, sideBackZ: -1.08,
-      frontProfile: [[0.00, -1.84], [0.06, -1.80], [0.13, -1.70], [0.18, -1.58], [0.21, -1.49], [0.22, -1.42]], // V-chin tip
+      y: -0.28, frontZ: -1.80, backZ: -1.24, frontHW: 0.22, backHW: 0.20, sideX: 0.34, sideFrontZ: -1.48, sideBackZ: -1.28,
+      frontProfile: [[0.00, -1.94], [0.09, -1.90], [0.18, -1.82], [0.26, -1.70], [0.31, -1.58], [0.34, -1.48]], // crisp softly rounded chin tip
     },
     {
-      y: -0.04, frontZ: -1.82, backZ: -0.64, frontHW: 0.74, backHW: 0.38, sideX: 1.16, sideFrontZ: -1.30, sideBackZ: -0.68,
-      frontProfile: [[0.00, -1.93], [0.16, -1.89], [0.46, -1.76], [0.74, -1.59], [0.99, -1.43], [1.16, -1.30]], // Lekukan 4 (under-chin edge corner)
+      y: -0.04, frontZ: -1.86, backZ: -0.84, frontHW: 0.43, backHW: 0.32, sideX: 0.68, sideFrontZ: -1.36, sideBackZ: -0.88,
+      frontProfile: [[0.00, -2.06], [0.15, -2.00], [0.35, -1.85], [0.51, -1.66], [0.61, -1.48], [0.68, -1.36]], // tight chin curve into straight jaw line
     },
     {
-      y: 0.32, frontZ: -1.86, backZ: 0.46, frontHW: 1.06, backHW: 0.66, sideX: 1.66, sideFrontZ: -1.16, sideBackZ: 0.14,
-      frontProfile: [[0.00, -1.95], [0.20, -1.91], [0.60, -1.76], [1.06, -1.55], [1.42, -1.35], [1.66, -1.16]], // Lekukan 3 (lower-mid edge corner)
+      y: 0.22, frontZ: -1.86, backZ: -0.39, frontHW: 0.62, backHW: 0.46, sideX: 1.00, sideFrontZ: -1.27, sideBackZ: -0.44,
+      frontProfile: [[0.00, -1.97], [0.17, -1.92], [0.44, -1.76], [0.69, -1.56], [0.87, -1.39], [1.00, -1.27]], // crisp ~30-degree mandibular border
     },
     {
-      y: 0.46, frontZ: -1.88, backZ: 0.71, frontHW: 1.13, backHW: 0.72, sideX: 1.76, sideFrontZ: -1.12, sideBackZ: 0.33,
-      frontProfile: [[0.00, -2.06], [0.21, -1.99], [0.64, -1.80], [1.13, -1.54], [1.50, -1.32], [1.76, -1.12]], // straight Seg 3 (collinear)
+      y: 0.40, frontZ: -1.88, backZ: -0.07, frontHW: 0.76, backHW: 0.58, sideX: 1.22, sideFrontZ: -1.22, sideBackZ: -0.12,
+      frontProfile: [[0.00, -2.06], [0.18, -1.99], [0.51, -1.79], [0.82, -1.55], [1.05, -1.35], [1.22, -1.22]], // lower lip & straight jaw edge
     },
     {
-      y: 0.60, frontZ: -1.88, backZ: 0.96, frontHW: 1.20, backHW: 0.79, sideX: 1.86, sideFrontZ: -1.08, sideBackZ: 0.52,
-      frontProfile: [[0.00, -1.99], [0.22, -1.94], [0.68, -1.76], [1.20, -1.49], [1.59, -1.28], [1.86, -1.08]], // straight Seg 3 (collinear)
+      y: 0.56, frontZ: -1.88, backZ: 0.19, frontHW: 0.90, backHW: 0.72, sideX: 1.44, sideFrontZ: -1.18, sideBackZ: 0.14,
+      frontProfile: [[0.00, -1.99], [0.18, -1.94], [0.56, -1.76], [0.94, -1.54], [1.23, -1.32], [1.44, -1.18]], // sharp gonion corner directly under ear
     },
     {
-      y: 0.72, frontZ: -1.88, backZ: 1.18, frontHW: 1.26, backHW: 0.84, sideX: 1.94, sideFrontZ: -1.04, sideBackZ: 0.68,
-      frontProfile: [[0.00, -2.10], [0.22, -2.01], [0.71, -1.80], [1.26, -1.50], [1.66, -1.25], [1.94, -1.04]], // Lekukan 2 (upper-mid edge corner)
+      y: 0.76, frontZ: -1.88, backZ: 0.26, frontHW: 1.00, backHW: 0.76, sideX: 1.56, sideFrontZ: -1.15, sideBackZ: 0.19,
+      frontProfile: [[0.00, -2.06], [0.19, -2.00], [0.61, -1.80], [1.04, -1.56], [1.35, -1.31], [1.56, -1.15]], // crisp ~77-degree ascending ramus
     },
     {
-      y: 1.12, frontZ: -1.88, backZ: 1.68, frontHW: 1.34, backHW: 0.90, sideX: 2.02, sideFrontZ: -0.94, sideBackZ: 1.06,
-      frontProfile: [[0.00, -2.12], [0.24, -1.99], [0.75, -1.84], [1.34, -1.54], [1.74, -1.22], [2.02, -0.94]], // Lekukan 1 (gonion edge corner)
+      y: 0.98, frontZ: -1.88, backZ: 0.34, frontHW: 1.10, backHW: 0.78, sideX: 1.66, sideFrontZ: -1.11, sideBackZ: 0.24,
+      frontProfile: [[0.00, -2.06], [0.19, -1.98], [0.66, -1.81], [1.12, -1.57], [1.44, -1.30], [1.66, -1.11]], // ramus rising cleanly to earlobe
     },
     {
-      y: 1.18, frontZ: -1.88, backZ: 1.71, frontHW: 1.34, backHW: 0.90, sideX: 2.01, sideFrontZ: -0.96, sideBackZ: 1.07,
-      frontProfile: [[0.00, -2.44], [0.24, -2.05], [0.76, -1.92], [1.34, -1.64], [1.73, -1.23], [2.01, -0.96]], // straight Seg 1 (collinear)
+      y: 1.18, frontZ: -1.88, backZ: 0.62, frontHW: 1.18, backHW: 0.66, sideX: 1.72, sideFrontZ: -1.08, sideBackZ: 0.28,
+      frontProfile: [[0.00, -2.42], [0.20, -2.02], [0.71, -1.88], [1.18, -1.60], [1.49, -1.31], [1.72, -1.08]], // meets bottom of earlobe cleanly
     },
     {
-      y: 1.48, frontZ: -1.88, backZ: 1.85, frontHW: 1.32, backHW: 0.90, sideX: 1.94, sideFrontZ: -1.04, sideBackZ: 1.12,
-      frontProfile: [[0.00, -2.28], [0.22, -2.02], [0.78, -1.90], [1.32, -1.66], [1.68, -1.30], [1.94, -1.04]], // cheek base
+      y: 1.34, frontZ: -1.88, backZ: 1.24, frontHW: 1.22, backHW: 0.78, sideX: 1.78, sideFrontZ: -1.06, sideBackZ: 0.58,
+      frontProfile: [[0.00, -2.36], [0.21, -2.02], [0.73, -1.87], [1.22, -1.60], [1.55, -1.29], [1.78, -1.06]], // smooth occipital curve behind ear
     },
     {
-      y: 1.78, frontZ: -1.88, backZ: 1.91, frontHW: 1.33, backHW: 0.92, sideX: 1.95, sideFrontZ: -1.05, sideBackZ: 1.15,
-      frontProfile: [[0.00, -2.12], [0.22, -1.94], [0.79, -1.82], [1.33, -1.56], [1.69, -1.26], [1.95, -1.05]], // smooth mid nose & eye plane
+      y: 1.48, frontZ: -1.88, backZ: 1.76, frontHW: 1.26, backHW: 0.86, sideX: 1.84, sideFrontZ: -1.05, sideBackZ: 0.88,
+      frontProfile: [[0.00, -2.30], [0.21, -2.02], [0.75, -1.86], [1.26, -1.60], [1.61, -1.28], [1.84, -1.05]], // sleek lower cheek & full occiput
+    },
+    {
+      y: 1.78, frontZ: -1.88, backZ: 1.91, frontHW: 1.32, backHW: 0.92, sideX: 1.94, sideFrontZ: -1.04, sideBackZ: 1.15,
+      frontProfile: [[0.00, -2.14], [0.22, -1.95], [0.79, -1.83], [1.32, -1.58], [1.68, -1.28], [1.94, -1.04]], // gentle zygomatic cheek
     },
     {
       y: 2.08, frontZ: -1.88, backZ: 1.96, frontHW: 1.34, backHW: 0.94, sideX: 1.96, sideFrontZ: -1.06, sideBackZ: 1.18,
-      frontProfile: [[0.00, -1.96], [0.22, -1.87], [0.80, -1.76], [1.34, -1.50], [1.70, -1.24], [1.96, -1.06]], // smooth eye socket
+      frontProfile: [[0.00, -1.98], [0.24, -1.91], [0.80, -1.82], [1.34, -1.58], [1.72, -1.30], [1.96, -1.06]], // smooth eye socket (hair-fitted)
     },
     {
       y: 2.65, frontZ: -1.90, backZ: 2.02, frontHW: 1.32, backHW: 0.96, sideX: 1.98, sideFrontZ: -1.08, sideBackZ: 1.22,
@@ -1769,9 +1804,9 @@ export function createMaleCharacter(): MaleCharacterRig {
           dTop: 0.74,
           height: 1.06,
           y0: 1.18,
-          xBottom: s * 1.98,
-          xTop: s * 2.0,
-          zBottom: 0.18,
+          xBottom: s * 1.84,
+          xTop: s * 1.96,
+          zBottom: 0.20,
           zTop: 0.16,
           uvs: { all: R.ear },
         },
@@ -1922,6 +1957,269 @@ export function createMaleCharacter(): MaleCharacterRig {
         return zProfile;
       };
 
+      // Actual reworked skull + nape + ears in head-local coordinates for fitting Hair Layer 1
+      // (keeps hairBackWallZ frozen exclusively for Layer 2 outer spike classification).
+      const neckLocalProfile: Array<{ y: number; hw: number; front: number; back: number }> = [
+        { y: -0.14, hw: 0.88, front: -0.56, back: 1.04 },
+        { y: 0.27, hw: 0.81, front: -0.46, back: 1.07 },
+        { y: 0.71, hw: 0.82, front: -0.39, back: 1.19 },
+        { y: 1.09, hw: 0.89, front: -0.31, back: 1.39 },
+        { y: 1.48, hw: 1.05, front: -0.24, back: 1.69 },
+        { y: 1.68, hw: 1.13, front: -0.24, back: 1.79 },
+      ];
+
+      const sampleHeadRingObj = (py: number): HeadRing => {
+        const yc = Math.max(headRings[0].y, Math.min(headRings[headRings.length - 1].y, py));
+        let r0 = headRings[0];
+        let r1 = headRings[headRings.length - 1];
+        let t = 0;
+        for (let ri = 0; ri < headRings.length - 1; ri++) {
+          if (yc >= headRings[ri].y && yc <= headRings[ri + 1].y) {
+            r0 = headRings[ri];
+            r1 = headRings[ri + 1];
+            t = (yc - r0.y) / Math.max(0.0001, r1.y - r0.y);
+            break;
+          }
+        }
+        const lerp = (a: number, b: number) => a + (b - a) * t;
+        const fp0 = getFrontHalfNodes(r0);
+        const fp1 = getFrontHalfNodes(r1);
+        const frontProfile: Array<[number, number]> = fp0.map((p, i) => [
+          lerp(p[0], fp1[i][0]),
+          lerp(p[1], fp1[i][1]),
+        ]);
+        return {
+          y: yc,
+          frontZ: lerp(r0.frontZ, r1.frontZ),
+          backZ: lerp(r0.backZ, r1.backZ),
+          frontHW: lerp(r0.frontHW, r1.frontHW),
+          backHW: lerp(r0.backHW, r1.backHW),
+          sideX: lerp(r0.sideX, r1.sideX),
+          sideFrontZ: lerp(r0.sideFrontZ, r1.sideFrontZ),
+          sideBackZ: lerp(r0.sideBackZ, r1.sideBackZ),
+          frontProfile,
+        };
+      };
+
+      const sampleHeadPolyXZ = (py: number): Array<[number, number]> => {
+        const r = sampleHeadRingObj(py);
+        const fPts = getHeadFrontRingPts(r);
+        const bPts = getHeadBackRingPts(r);
+        const poly: Array<[number, number]> = [];
+        for (let i = 0; i < fPts.length - 1; i++) poly.push([fPts[i][0], fPts[i][2]]);
+        for (let i = 0; i < bPts.length - 1; i++) poly.push([bPts[i][0], bPts[i][2]]);
+        return poly;
+      };
+
+      const sampleHeadRing = (py: number) => {
+        const r = sampleHeadRingObj(py);
+        const bulgeX = r.sideX + Math.min(0.06, Math.max(0.0, (r.sideBackZ - r.sideFrontZ) * 0.032));
+        return {
+          frontZ: r.frontZ,
+          backHW: r.backHW,
+          backZ: r.backZ,
+          sideX: r.sideX,
+          bulgeX,
+          sideFrontZ: r.sideFrontZ,
+          sideBackZ: r.sideBackZ,
+        };
+      };
+
+      const sampleNeckAtY = (py: number) => {
+        const yc = Math.max(neckLocalProfile[0].y, Math.min(neckLocalProfile[neckLocalProfile.length - 1].y, py));
+        let n0 = neckLocalProfile[0];
+        let n1 = neckLocalProfile[neckLocalProfile.length - 1];
+        let nt = 0;
+        for (let ni = 0; ni < neckLocalProfile.length - 1; ni++) {
+          if (yc >= neckLocalProfile[ni].y && yc <= neckLocalProfile[ni + 1].y) {
+            n0 = neckLocalProfile[ni];
+            n1 = neckLocalProfile[ni + 1];
+            nt = (yc - n0.y) / Math.max(0.0001, n1.y - n0.y);
+            break;
+          }
+        }
+        return {
+          hw: n0.hw + (n1.hw - n0.hw) * nt,
+          front: n0.front + (n1.front - n0.front) * nt,
+          back: n0.back + (n1.back - n0.back) * nt,
+        };
+      };
+
+      const sampleEarAtY = (py: number) => {
+        const t = Math.max(0, Math.min(1, (py - 1.18) / 1.06));
+        const cx = 1.84 + (1.96 - 1.84) * t;
+        const hw = (0.28 + (0.3 - 0.28) * t) * 0.5;
+        const cz = 0.20 + (0.16 - 0.20) * t;
+        const hd = (0.68 + (0.74 - 0.68) * t) * 0.5;
+        return { minX: cx - hw, maxX: cx + hw, minZ: cz - hd, maxZ: cz + hd };
+      };
+
+      const actualHeadSideX = (py: number) => sampleHeadRing(py).bulgeX;
+
+      const actualHeadBackWallZ = (px: number, py: number) => {
+        const r = sampleHeadRing(py);
+        const ax = Math.abs(px);
+        const tEdge = smoothstep(r.backHW * 0.85, Math.max(r.backHW + 0.01, r.bulgeX), ax);
+        const zSkull = r.backZ + (r.sideBackZ - r.backZ) * tEdge;
+
+        if (py <= 1.72) {
+          const neck = sampleNeckAtY(py);
+          // Smoothly blend the nape back profile only across the neck width so side hair hugs the jaw
+          const neckMask = 1 - smoothstep(neck.hw * 0.82, neck.hw + 0.34, ax);
+          const neckFadeY = 1 - smoothstep(1.48, 1.72, py);
+          const zNeck = zSkull + (neck.back - zSkull) * neckMask * neckFadeY;
+          return Math.max(zSkull, zNeck);
+        }
+        return zSkull;
+      };
+
+      const pointInPoly2D = (x: number, z: number, poly: Array<[number, number]>): boolean => {
+        let inside = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+          const xi = poly[i][0];
+          const zi = poly[i][1];
+          const xj = poly[j][0];
+          const zj = poly[j][1];
+          if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi + 1e-12) + xi) {
+            inside = !inside;
+          }
+        }
+        return inside;
+      };
+
+      const closestPointOnPoly2D = (x: number, z: number, poly: Array<[number, number]>) => {
+        let minD = Infinity;
+        let cx = x;
+        let cz = z;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+          const ax = poly[j][0];
+          const az = poly[j][1];
+          const bx = poly[i][0];
+          const bz = poly[i][1];
+          const dx = bx - ax;
+          const dz = bz - az;
+          const lenSq = dx * dx + dz * dz;
+          const u = lenSq > 1e-12 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / lenSq)) : 0;
+          const px = ax + dx * u;
+          const pz = az + dz * u;
+          const d = Math.hypot(x - px, z - pz);
+          if (d < minD) {
+            minD = d;
+            cx = px;
+            cz = pz;
+          }
+        }
+        return { dist: minD, cx, cz };
+      };
+
+      // Exact signed distance to rendered head + neck + ears (< 0 inside, >= 0 outside)
+      const exactBodySignedDist = (x: number, y: number, z: number): number => {
+        let minSD = Infinity;
+        const headTopY = headRings[headRings.length - 1].y;
+        const headBotY = headRings[0].y;
+        if (y >= headBotY - 0.12 && y <= headTopY + 0.12) {
+          const poly = sampleHeadPolyXZ(y);
+          const cp = closestPointOnPoly2D(x, z, poly);
+          const inside2D = pointInPoly2D(x, z, poly);
+          const sd2D = inside2D ? -cp.dist : cp.dist;
+          const sdY = Math.max(headBotY - y, y - headTopY);
+          const headSD = Math.max(sd2D, sdY);
+          if (headSD < minSD) minSD = headSD;
+        }
+        if (y >= -0.22 && y <= 1.72) {
+          const n = sampleNeckAtY(y);
+          const dx = Math.abs(x) - n.hw;
+          const dz = Math.max(n.front - z, z - n.back);
+          const neckSD = dx < 0 && dz < 0 ? Math.max(dx, dz) : Math.hypot(Math.max(dx, 0), Math.max(dz, 0));
+          if (neckSD < minSD) minSD = neckSD;
+        }
+        if (y >= 1.12 && y <= 2.30) {
+          const e = sampleEarAtY(y);
+          const dx = Math.max(e.minX - Math.abs(x), Math.abs(x) - e.maxX);
+          const dz = Math.max(e.minZ - z, z - e.maxZ);
+          const dy = Math.max(1.18 - y, y - 2.24);
+          const m = Math.max(dx, dz, dy);
+          const earSD = m < 0 ? m : Math.hypot(Math.max(dx, 0), Math.max(dz, 0), Math.max(dy, 0));
+          if (earSD < minSD) minSD = earSD;
+        }
+        return minSD;
+      };
+
+      // Exact outward push against rendered head polygon, beveled crown, neck, and both ears
+      const pushOutsideHeadAndNeck = (x: number, y: number, z: number, clearance: number): [number, number, number] => {
+        let px = x;
+        let py = y;
+        let pz = z;
+        const headTopY = headRings[headRings.length - 1].y;
+        const headBotY = headRings[0].y;
+
+        for (let pass = 0; pass < 2; pass++) {
+          // 1. Exact rendered head polygon + beveled crown cap
+          if (py >= headBotY - clearance && py <= headTopY + clearance) {
+            const poly = sampleHeadPolyXZ(py);
+            const inside2D = pointInPoly2D(px, pz, poly);
+            const cp = closestPointOnPoly2D(px, pz, poly);
+            const sd2D = inside2D ? -cp.dist : cp.dist;
+            if (sd2D < clearance) {
+              const horizPush = clearance - sd2D;
+              const topLift = py > 3.45 ? headTopY + clearance - py : Infinity;
+              if (topLift < horizPush * 0.92) {
+                py = headTopY + clearance;
+              } else {
+                let nx = inside2D ? cp.cx - px : px - cp.cx;
+                let nz = inside2D ? cp.cz - pz : pz - cp.cz;
+                const nLen = Math.hypot(nx, nz);
+                if (nLen < 1e-6) {
+                  // Degenerate center fallback: push straight back
+                  nx = 0;
+                  nz = 1;
+                } else {
+                  nx /= nLen;
+                  nz /= nLen;
+                }
+                px = cp.cx + nx * clearance;
+                pz = cp.cz + nz * clearance;
+              }
+            }
+          }
+
+          // 2. Exact rendered torso_neck_skinned nape/neck wall
+          if (py >= -0.22 && py <= 1.72 + clearance) {
+            const n = sampleNeckAtY(py);
+            const ax = Math.abs(px);
+            if (ax < n.hw + clearance && pz > n.front - clearance && pz < n.back + clearance) {
+              const dBack = n.back + clearance - pz;
+              const dSide = n.hw + clearance - ax;
+              if (dBack <= dSide * 1.15) {
+                pz = n.back + clearance;
+              } else {
+                px = (px >= 0 ? 1 : -1) * (n.hw + clearance);
+              }
+            }
+          }
+
+          // 3. Exact left/right ear boxes so side hair hugs cleanly over ears without slicing
+          if (py >= 1.18 - clearance && py <= 2.24 + clearance) {
+            const e = sampleEarAtY(py);
+            const ax = Math.abs(px);
+            if (ax > e.minX - clearance && ax < e.maxX + clearance && pz > e.minZ - clearance && pz < e.maxZ + clearance) {
+              const dSideOut = e.maxX + clearance - ax;
+              const dBack = e.maxZ + clearance - pz;
+              const dBot = py - (1.18 - clearance);
+              if (dBack <= dSideOut * 0.85 && dBack <= dBot) {
+                pz = e.maxZ + clearance;
+              } else if (dBot < dSideOut * 0.65 && py < 1.32) {
+                py = 1.18 - clearance;
+              } else {
+                px = (px >= 0 ? 1 : -1) * (e.maxX + clearance);
+              }
+            }
+          }
+        }
+
+        return [px, py, pz];
+      };
+
       obj.name = 'importedBlackMessyHair';
       obj.position.set(0, 0, 0);
       obj.scale.setScalar(HEAD_SCALE);
@@ -1938,25 +2236,26 @@ export function createMaleCharacter(): MaleCharacterRig {
             const vCount = posAttr.count;
             const rawCoords = new Float32Array(vCount * 3);
             const baseCoords = new Float32Array(vCount * 3);
+            const isPoleVert = new Uint8Array(vCount);
             const vCanon = new Int32Array(vCount);
             const posMap = new Map<string, number>();
 
-            const evalBasePoint = (rx: number, ry: number, rz: number): [number, number, number] => {
+            const evalBasePoint = (rx: number, ry: number, rz: number, skipPush: boolean): [number, number, number] => {
               let x = rx;
               let y = ry;
               let z = rz;
-              const mz = smoothstep(0.38, 1.82, z);
-              if (mz > 0) {
+              const mz = smoothstep(0.18, 1.55, z);
+              if (mz > 0 && !skipPush) {
                 const myDown = 1 - smoothstep(1.5, 4.95, y);
                 const xFade = 1 - 0.22 * smoothstep(0.6, 2.5, Math.abs(x));
-                let ny = y - mz * myDown * xFade * 0.6;
+                let ny = y - mz * myDown * xFade * 0.52;
 
-                // Only tuck center-back nape inward so outer side-back hair keeps clean coverage outside skull
+                // Tuck center-back nape inward smoothly without jamming sides into the skull
                 const lowNape = 1 - smoothstep(0.45, 2.45, ny);
-                const xTuckFade = 1 - smoothstep(1.05, 1.85, Math.abs(x));
+                const xTuckFade = 1 - smoothstep(1.05, 1.95, Math.abs(x));
                 let nx = x * (1 - mz * xTuckFade * (myDown * 0.04 + lowNape * 0.11));
 
-                // Smooth C2 behind-the-ear closure so side locks overlap cleanly with zero tear slit
+                // Gentle behind-the-ear blend keeping positive outward clearance
                 const wNeg = Math.exp(
                   -Math.pow((x + 1.85) / 0.65, 2) -
                     Math.pow((ny - 1.68) / 0.62, 2) -
@@ -1967,19 +2266,31 @@ export function createMaleCharacter(): MaleCharacterRig {
                     Math.pow((ny - 1.32) / 0.65, 2) -
                     Math.pow((z - 1.52) / 0.6, 2)
                 );
-                nx += -0.14 * wNeg + 0.16 * wPos * (1 - smoothstep(1.75, 2.08, x));
-                ny += -0.18 * wNeg - 0.1 * wPos;
+                nx += -0.10 * wNeg + 0.12 * wPos * (1 - smoothstep(1.75, 2.08, x));
+                ny += -0.12 * wNeg - 0.08 * wPos;
 
-                const zWall = headBackWallZ(nx, ny) + 0.065;
-                const excess = softExcess(z - zWall, 0.08);
+                // Wrap lower side/side-back Layer 1 hair cleanly around the slimmer reworked jaw/ear
+                const sideFitBand = (1 - smoothstep(1.68, 2.28, ny)) * smoothstep(-0.25, 0.75, z);
+                if (sideFitBand > 0) {
+                  const targetAbsX = actualHeadSideX(ny) + 0.075;
+                  const excessX = softExcess(Math.abs(nx) - targetAbsX, 0.07);
+                  const signX = nx >= 0 ? 1 : -1;
+                  nx = signX * (Math.abs(nx) - sideFitBand * 0.84 * excessX);
+                }
+
+                const zWall = actualHeadBackWallZ(nx, ny) + 0.075;
+                const excess = softExcess(z - zWall, 0.06);
                 const hMid = smoothstep(0.85, 2.45, ny);
                 const hTop = smoothstep(2.45, 4.25, ny);
-                const k = 0.17 + (0.38 - 0.17) * hMid + (0.72 - 0.38) * hTop;
-                const zTarget = z - (1 - k) * excess - 0.08 * wNeg + 0.08 * wPos;
+                const k = 0.06 + (0.18 - 0.06) * hMid + (0.58 - 0.18) * hTop;
+                const zTarget = z - (1 - k) * excess + 0.05 * wPos;
 
                 x = nx;
                 y = ny;
                 z = z + mz * (zTarget - z);
+              }
+              if (!skipPush) {
+                [x, y, z] = pushOutsideHeadAndNeck(x, y, z, 0.075);
               }
               return [x, y, z];
             };
@@ -1992,7 +2303,11 @@ export function createMaleCharacter(): MaleCharacterRig {
               rawCoords[i * 3 + 1] = ry;
               rawCoords[i * 3 + 2] = rz;
 
-              const [bx, by, bz] = evalBasePoint(rx, ry, rz);
+              // Identify the 3 internal closing-cap pole vertices inside the opaque skull
+              const isPole = ry < 3.2 && Math.hypot(rx, rz) < 0.35;
+              isPoleVert[i] = isPole ? 1 : 0;
+
+              const [bx, by, bz] = evalBasePoint(rx, ry, rz, isPole);
               baseCoords[i * 3] = bx;
               baseCoords[i * 3 + 1] = by;
               baseCoords[i * 3 + 2] = bz;
@@ -2044,9 +2359,7 @@ export function createMaleCharacter(): MaleCharacterRig {
               list.push(canonIdx);
             }
 
-            // Identify all 25 outer pointed back/side-back hair locks (Layer 2) so NONE of
-            // the spiky locks get flattened onto the head or Layer 1, while the 3 continuous
-            // inner base shells (cverts.length >= 45) and inner ear-side lock stay fitted.
+            // Identify all 25 outer pointed back/side-back hair locks (Layer 2) using frozen hairBackWallZ
             const l2Roots = new Set<number>();
             for (const [root, cverts] of compCanonVerts.entries()) {
               if (cverts.length >= 45) continue;
@@ -2073,41 +2386,242 @@ export function createMaleCharacter(): MaleCharacterRig {
               }
             }
 
-            for (let i = 0; i < vCount; i++) {
-              const isL2 = l2Roots.has(findRoot(vCanon[i]));
-              const x = isL2 ? rawCoords[i * 3] : baseCoords[i * 3];
-              const y = isL2 ? rawCoords[i * 3 + 1] : baseCoords[i * 3 + 1];
-              const z = isL2 ? rawCoords[i * 3 + 2] : baseCoords[i * 3 + 2];
+            const getNorm = (i: number): [number, number, number] => {
+              if (!normAttr) return [0, 1, 0];
+              const nnx = normAttr.getX(i) / hairSX;
+              const nny = normAttr.getY(i) / hairSY;
+              const nnz = normAttr.getZ(i) / hairSZ;
+              const nLen = Math.hypot(nnx, nny, nnz) || 1;
+              return [nnx / nLen, nny / nLen, nnz / nLen];
+            };
 
-              // Store in hairGroup local space (head.Y - 2.60)
-              posAttr.setXYZ(i, x, y - hairGroupYOffset, z);
+            const avgNorm = (a: [number, number, number], b: [number, number, number]): [number, number, number] => {
+              const x = a[0] + b[0];
+              const y = a[1] + b[1];
+              const z = a[2] + b[2];
+              const l = Math.hypot(x, y, z) || 1;
+              return [x / l, y / l, z / l];
+            };
 
-              // Preserve smooth OBJ shading normals corrected for non-uniform scale
-              if (normAttr) {
-                const nnx = normAttr.getX(i) / hairSX;
-                const nny = normAttr.getY(i) / hairSY;
-                const nnz = normAttr.getZ(i) / hairSZ;
-                const nLen = Math.hypot(nnx, nny, nnz) || 1;
-                normAttr.setXYZ(i, nnx / nLen, nny / nLen, nnz / nLen);
+            const HAIR_CLEARANCE = 0.075;
+            const CLIP_PAD = 0.02;
+
+            const edgeClipsSurface = (p0: [number, number, number], p1: [number, number, number]): boolean => {
+              for (const t of [0.25, 0.5, 0.75]) {
+                const sx = p0[0] + (p1[0] - p0[0]) * t;
+                const sy = p0[1] + (p1[1] - p0[1]) * t;
+                const sz = p0[2] + (p1[2] - p0[2]) * t;
+                if (exactBodySignedDist(sx, sy, sz) < CLIP_PAD) return true;
+              }
+              return false;
+            };
+
+            const triInteriorClipsSurface = (
+              p0: [number, number, number],
+              p1: [number, number, number],
+              p2: [number, number, number]
+            ): boolean => {
+              for (let u = 1; u <= 4; u++) {
+                for (let v = 1; v <= 5 - u; v++) {
+                  const a = u / 6;
+                  const b = v / 6;
+                  const c = 1 - a - b;
+                  const sx = p0[0] * a + p1[0] * b + p2[0] * c;
+                  const sy = p0[1] * a + p1[1] * b + p2[1] * c;
+                  const sz = p0[2] * a + p1[2] * b + p2[2] * c;
+                  if (exactBodySignedDist(sx, sy, sz) < CLIP_PAD) return true;
+                }
+              }
+              return false;
+            };
+
+            interface WrapTri {
+              p: [[number, number, number], [number, number, number], [number, number, number]];
+              n: [[number, number, number], [number, number, number], [number, number, number]];
+            }
+
+            const posKey = (p: [number, number, number]) =>
+              `${Math.round(p[0] * 1000)},${Math.round(p[1] * 1000)},${Math.round(p[2] * 1000)}`;
+            const edgeKey = (a: [number, number, number], b: [number, number, number]) => {
+              const ka = posKey(a);
+              const kb = posKey(b);
+              return ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+            };
+
+            const outPos: number[] = [];
+            const outNorm: number[] = [];
+            const pushOutTri = (tr: WrapTri) => {
+              outPos.push(
+                tr.p[0][0], tr.p[0][1] - hairGroupYOffset, tr.p[0][2],
+                tr.p[1][0], tr.p[1][1] - hairGroupYOffset, tr.p[1][2],
+                tr.p[2][0], tr.p[2][1] - hairGroupYOffset, tr.p[2][2]
+              );
+              outNorm.push(
+                tr.n[0][0], tr.n[0][1], tr.n[0][2],
+                tr.n[1][0], tr.n[1][1], tr.n[1][2],
+                tr.n[2][0], tr.n[2][1], tr.n[2][2]
+              );
+            };
+
+            // Separate untouched Layer 2 spikes from Layer 1 shells while dropping the 103
+            // interior closing-cap pole triangles that cut straight through the skull/forehead/temples.
+            let wrapTris: WrapTri[] = [];
+            for (let t = 0; t < triCount; t++) {
+              const i0 = idxAttr ? idxAttr.getX(t * 3) : t * 3;
+              const i1 = idxAttr ? idxAttr.getX(t * 3 + 1) : t * 3 + 1;
+              const i2 = idxAttr ? idxAttr.getX(t * 3 + 2) : t * 3 + 2;
+              const hasPole = isPoleVert[i0] === 1 || isPoleVert[i1] === 1 || isPoleVert[i2] === 1;
+              if (hasPole) continue;
+
+              const isL2 = l2Roots.has(findRoot(vCanon[i0]));
+              const src = isL2 ? rawCoords : baseCoords;
+              const tr: WrapTri = {
+                p: [
+                  [src[i0 * 3], src[i0 * 3 + 1], src[i0 * 3 + 2]],
+                  [src[i1 * 3], src[i1 * 3 + 1], src[i1 * 3 + 2]],
+                  [src[i2 * 3], src[i2 * 3 + 1], src[i2 * 3 + 2]],
+                ],
+                n: [getNorm(i0), getNorm(i1), getNorm(i2)],
+              };
+              if (isL2) {
+                pushOutTri(tr);
+              } else {
+                wrapTris.push(tr);
               }
             }
-            posAttr.needsUpdate = true;
-            if (normAttr) normAttr.needsUpdate = true;
-          }
 
-          if (!geo.attributes.normal) {
-            geo.computeVertexNormals();
-          }
-          geo.computeBoundingSphere();
-          geo.computeBoundingBox();
-          child.material = hairMaterial;
-          child.castShadow = true;
-          child.receiveShadow = true;
-          geometries.push(geo);
+            // Watertight red-green subdivision passes (ZERO T-junction cracks between neighbors!)
+            for (let iter = 0; iter < 5; iter++) {
+              const splitEdges = new Set<string>();
+              const midCache = new Map<string, [number, number, number]>();
 
-          if (posAttr) {
-            addedVerts += posAttr.count;
-            addedTris += geo.index ? geo.index.count / 3 : posAttr.count / 3;
+              const getMidPos = (a: [number, number, number], b: [number, number, number]): [number, number, number] => {
+                const ek = edgeKey(a, b);
+                let mp = midCache.get(ek);
+                if (!mp) {
+                  mp = pushOutsideHeadAndNeck(
+                    (a[0] + b[0]) * 0.5,
+                    (a[1] + b[1]) * 0.5,
+                    (a[2] + b[2]) * 0.5,
+                    HAIR_CLEARANCE
+                  );
+                  midCache.set(ek, mp);
+                }
+                return mp;
+              };
+
+              for (const tr of wrapTris) {
+                const e0 = edgeClipsSurface(tr.p[0], tr.p[1]);
+                const e1 = edgeClipsSurface(tr.p[1], tr.p[2]);
+                const e2 = edgeClipsSurface(tr.p[2], tr.p[0]);
+                if (e0) splitEdges.add(edgeKey(tr.p[0], tr.p[1]));
+                if (e1) splitEdges.add(edgeKey(tr.p[1], tr.p[2]));
+                if (e2) splitEdges.add(edgeKey(tr.p[2], tr.p[0]));
+                if (!e0 && !e1 && !e2 && triInteriorClipsSurface(tr.p[0], tr.p[1], tr.p[2])) {
+                  splitEdges.add(edgeKey(tr.p[0], tr.p[1]));
+                  splitEdges.add(edgeKey(tr.p[1], tr.p[2]));
+                  splitEdges.add(edgeKey(tr.p[2], tr.p[0]));
+                }
+              }
+
+              if (splitEdges.size === 0) break;
+
+              const nextTris: WrapTri[] = [];
+              for (const tr of wrapTris) {
+                const s0 = splitEdges.has(edgeKey(tr.p[0], tr.p[1]));
+                const s1 = splitEdges.has(edgeKey(tr.p[1], tr.p[2]));
+                const s2 = splitEdges.has(edgeKey(tr.p[2], tr.p[0]));
+                const count = (s0 ? 1 : 0) + (s1 ? 1 : 0) + (s2 ? 1 : 0);
+
+                if (count === 0) {
+                  nextTris.push(tr);
+                } else if (count === 3) {
+                  const m0 = getMidPos(tr.p[0], tr.p[1]);
+                  const m1 = getMidPos(tr.p[1], tr.p[2]);
+                  const m2 = getMidPos(tr.p[2], tr.p[0]);
+                  const n0 = avgNorm(tr.n[0], tr.n[1]);
+                  const n1 = avgNorm(tr.n[1], tr.n[2]);
+                  const n2 = avgNorm(tr.n[2], tr.n[0]);
+                  nextTris.push(
+                    { p: [tr.p[0], m0, m2], n: [tr.n[0], n0, n2] },
+                    { p: [m0, tr.p[1], m1], n: [n0, tr.n[1], n1] },
+                    { p: [m2, m1, tr.p[2]], n: [n2, n1, tr.n[2]] },
+                    { p: [m0, m1, m2], n: [n0, n1, n2] }
+                  );
+                } else if (count === 1) {
+                  // Rotate so the single split edge is (0 -> 1)
+                  const rot = s0 ? 0 : s1 ? 1 : 2;
+                  const a = tr.p[rot];
+                  const b = tr.p[(rot + 1) % 3];
+                  const c = tr.p[(rot + 2) % 3];
+                  const na = tr.n[rot];
+                  const nb = tr.n[(rot + 1) % 3];
+                  const nc = tr.n[(rot + 2) % 3];
+                  const m = getMidPos(a, b);
+                  const nm = avgNorm(na, nb);
+                  nextTris.push(
+                    { p: [a, m, c], n: [na, nm, nc] },
+                    { p: [m, b, c], n: [nm, nb, nc] }
+                  );
+                } else {
+                  // Two split edges: rotate so the UNSPLIT edge is (1 -> 2), splits are (0->1) and (2->0)
+                  const rot = !s1 ? 0 : !s2 ? 1 : 2;
+                  const a = tr.p[rot];
+                  const b = tr.p[(rot + 1) % 3];
+                  const c = tr.p[(rot + 2) % 3];
+                  const na = tr.n[rot];
+                  const nb = tr.n[(rot + 1) % 3];
+                  const nc = tr.n[(rot + 2) % 3];
+                  const mAB = getMidPos(a, b);
+                  const mCA = getMidPos(c, a);
+                  const nAB = avgNorm(na, nb);
+                  const nCA = avgNorm(nc, na);
+                  nextTris.push(
+                    { p: [a, mAB, mCA], n: [na, nAB, nCA] },
+                    { p: [mAB, b, c], n: [nAB, nb, nc] },
+                    { p: [mAB, c, mCA], n: [nAB, nc, nCA] }
+                  );
+                }
+              }
+              wrapTris = nextTris;
+            }
+
+            // Final exact clearance guard on every emitted Layer 1 vertex
+            for (const tr of wrapTris) {
+              const p0 = pushOutsideHeadAndNeck(tr.p[0][0], tr.p[0][1], tr.p[0][2], HAIR_CLEARANCE);
+              const p1 = pushOutsideHeadAndNeck(tr.p[1][0], tr.p[1][1], tr.p[1][2], HAIR_CLEARANCE);
+              const p2 = pushOutsideHeadAndNeck(tr.p[2][0], tr.p[2][1], tr.p[2][2], HAIR_CLEARANCE);
+              pushOutTri({ p: [p0, p1, p2], n: tr.n });
+            }
+
+            const newGeo = new THREE.BufferGeometry();
+            newGeo.setAttribute('position', new THREE.Float32BufferAttribute(outPos, 3));
+            if (normAttr) {
+              newGeo.setAttribute('normal', new THREE.Float32BufferAttribute(outNorm, 3));
+            } else {
+              newGeo.computeVertexNormals();
+            }
+            newGeo.computeBoundingSphere();
+            newGeo.computeBoundingBox();
+            geo.dispose();
+            child.geometry = newGeo;
+            child.material = hairMaterial;
+            child.castShadow = true;
+            child.receiveShadow = true;
+            geometries.push(newGeo);
+
+            addedVerts += outPos.length / 3;
+            addedTris += outPos.length / 9;
+          } else {
+            if (!geo.attributes.normal) {
+              geo.computeVertexNormals();
+            }
+            geo.computeBoundingSphere();
+            geo.computeBoundingBox();
+            child.material = hairMaterial;
+            child.castShadow = true;
+            child.receiveShadow = true;
+            geometries.push(geo);
           }
 
           exportRecords.push({
