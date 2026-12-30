@@ -2359,8 +2359,13 @@ export function createMaleCharacter(): MaleCharacterRig {
               list.push(canonIdx);
             }
 
-            // Identify all 25 outer pointed back/side-back hair locks (Layer 2) using frozen hairBackWallZ
+            // Identify all 25 outer pointed back/side-back hair locks (Layers 2 & 3) using frozen hairBackWallZ
             const l2Roots = new Set<number>();
+            const l2Meta = new Map<
+              number,
+              { rawTipY: number; meanEx: number; minR: number; maxR: number; cverts: number[] }
+            >();
+            const backAxisZ = 0.25;
             for (const [root, cverts] of compCanonVerts.entries()) {
               if (cverts.length >= 45) continue;
               let rawTipY = Infinity;
@@ -2383,7 +2388,117 @@ export function createMaleCharacter(): MaleCharacterRig {
               const rawMeanEx = exCount > 0 ? exSum / exCount : 0;
               if (rawMaxZ > 1.6 && rawTipY < 4.0 && rawMeanEx >= 0.2) {
                 l2Roots.add(root);
+                let minR = Infinity;
+                let maxR = -Infinity;
+                for (const ci of cverts) {
+                  const rx = rawCoords[ci * 3];
+                  const ry = rawCoords[ci * 3 + 1];
+                  const rz = rawCoords[ci * 3 + 2];
+                  if (ry < 2.9) {
+                    const rad = Math.hypot(rx, rz - backAxisZ);
+                    if (rad < minR) minR = rad;
+                    if (rad > maxR) maxR = rad;
+                  }
+                }
+                l2Meta.set(root, { rawTipY, meanEx: rawMeanEx, minR, maxR, cverts });
               }
+            }
+
+            // Pack the 19 lower-back locks (rawTipY < 2.0) into strictly ordered non-overlapping
+            // concentric radial slots (Layer 2 inner = 0..1, Layer 3 outer = 2+) while leaving
+            // all 6 upper spiky crown locks AND everything above y = 3.05 completely untouched.
+            const lowerBackSorted = [...l2Roots]
+              .filter((r) => (l2Meta.get(r)?.rawTipY ?? 99) < 2.0)
+              .sort((a, b) => (l2Meta.get(a)?.meanEx ?? 0) - (l2Meta.get(b)?.meanEx ?? 0));
+            const lockSlot = new Map<number, number>();
+            const slotAngRanges: Array<Array<[number, number]>> = [];
+            for (const r of lowerBackSorted) {
+              const meta = l2Meta.get(r)!;
+              let minAng = Infinity;
+              let maxAng = -Infinity;
+              for (const ci of meta.cverts) {
+                const ry = rawCoords[ci * 3 + 1];
+                if (ry < 2.9) {
+                  const ang = (Math.atan2(rawCoords[ci * 3], rawCoords[ci * 3 + 2] - backAxisZ) * 180) / Math.PI;
+                  if (ang < minAng) minAng = ang;
+                  if (ang > maxAng) maxAng = ang;
+                }
+              }
+              const startSlot = meta.meanEx >= 0.62 ? 2 : 0;
+              let chosen = startSlot;
+              while (true) {
+                if (!slotAngRanges[chosen]) slotAngRanges[chosen] = [];
+                const clashes = slotAngRanges[chosen].some(([b0, b1]) => !(maxAng + 2.0 < b0 || b1 + 2.0 < minAng));
+                if (!clashes) break;
+                chosen++;
+              }
+              slotAngRanges[chosen].push([minAng, maxAng]);
+              lockSlot.set(r, chosen);
+            }
+
+            const headBackRadiusAt = (ux: number, uz: number, py: number): number => {
+              const yc = Math.max(0.2, Math.min(3.5, py));
+              const poly = sampleHeadPolyXZ(yc);
+              let best = 0.8;
+              for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+                const ax = poly[j][0];
+                const az = poly[j][1] - backAxisZ;
+                const bx = poly[i][0];
+                const bz = poly[i][1] - backAxisZ;
+                const ex = bx - ax;
+                const ez = bz - az;
+                const denom = ux * ez - uz * ex;
+                if (Math.abs(denom) < 1e-8) continue;
+                const t = (ax * ez - az * ex) / denom;
+                const s = (ax * uz - az * ux) / denom;
+                if (t > 0 && s >= -1e-4 && s <= 1 + 1e-4 && t > best) best = t;
+              }
+              if (py < 1.72 && uz > 0.15) {
+                const n = sampleNeckAtY(py);
+                const tBack = (n.back - backAxisZ) / uz;
+                const xHit = tBack * ux;
+                if (tBack > 0 && Math.abs(xHit) <= n.hw + 0.05 && tBack > best) best = tBack;
+              }
+              return best;
+            };
+
+            const backLayerCoords = new Float32Array(rawCoords);
+            const BACK_BASE_CLR = 0.105;
+            const BACK_SLOT_STEP = 0.072;
+            const BACK_SHELL_THICK = 0.056;
+            for (let i = 0; i < vCount; i++) {
+              const root = findRoot(vCanon[i]);
+              const slot = lockSlot.get(root);
+              if (slot === undefined) continue;
+              const meta = l2Meta.get(root)!;
+              const rx = rawCoords[i * 3];
+              const ry = rawCoords[i * 3 + 1];
+              const rz = rawCoords[i * 3 + 2];
+
+              // Strictly affect ONLY the lower section (y < 3.05); upper hair remains 100% untouched.
+              const wBlend = smoothstep(3.05, 1.95, ry);
+              const wDrop = Math.pow(smoothstep(3.05, 1.21, ry), 1.25);
+              if (wBlend <= 0 && wDrop <= 0) continue;
+
+              const dx = rx;
+              const dz = rz - backAxisZ;
+              const rad = Math.hypot(dx, dz) || 1;
+              const ux = dx / rad;
+              const uz = dz / rad;
+              const span = Math.max(0.06, meta.maxR - meta.minR);
+              const tLocal = Math.max(0, Math.min(1, (rad - meta.minR) / span));
+
+              const ny = ry - wDrop * 0.28;
+              const rHeadExact = headBackRadiusAt(ux, uz, Math.max(0.75, ny));
+              const rOcciput = headBackRadiusAt(ux, uz, Math.max(1.55, ny));
+              const rSoft = rHeadExact * 0.56 + rOcciput * 0.44;
+              const targetR = Math.max(rHeadExact + BACK_BASE_CLR, rSoft + BACK_BASE_CLR) + slot * BACK_SLOT_STEP + tLocal * BACK_SHELL_THICK;
+
+              const newRad = rad + wBlend * (targetR - rad);
+              const [ox, oy, oz] = pushOutsideHeadAndNeck(ux * newRad, ny, backAxisZ + uz * newRad, 0.095);
+              backLayerCoords[i * 3] = ox;
+              backLayerCoords[i * 3 + 1] = oy;
+              backLayerCoords[i * 3 + 2] = oz;
             }
 
             const getNorm = (i: number): [number, number, number] => {
@@ -2463,7 +2578,7 @@ export function createMaleCharacter(): MaleCharacterRig {
               );
             };
 
-            // Separate untouched Layer 2 spikes from Layer 1 shells while dropping the 103
+            // Separate draped/untouched Layers 2 & 3 from Layer 1 shells while dropping the 103
             // interior closing-cap pole triangles that cut straight through the skull/forehead/temples.
             let wrapTris: WrapTri[] = [];
             for (let t = 0; t < triCount; t++) {
@@ -2474,7 +2589,7 @@ export function createMaleCharacter(): MaleCharacterRig {
               if (hasPole) continue;
 
               const isL2 = l2Roots.has(findRoot(vCanon[i0]));
-              const src = isL2 ? rawCoords : baseCoords;
+              const src = isL2 ? backLayerCoords : baseCoords;
               const tr: WrapTri = {
                 p: [
                   [src[i0 * 3], src[i0 * 3 + 1], src[i0 * 3 + 2]],
